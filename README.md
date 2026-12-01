@@ -48,7 +48,7 @@ monitor 默认只观察。显式开启自动确认后是界面识别，**不是�
 | 普通远程 npm/git 包 | 查询最新稳定版/配置 ref，隔离验证后固定到精确版本/commit |
 | 本地补丁包 | permission、Codex compat、HUD footer、scheduler 以本仓库源码为准，**不查询、merge 或替换第三方上游** |
 | 自有扩展与适配器 | 使用 `packages/` 中的代码，与新版远程依赖一起验证 |
-| 自有独立工具 | BTW、monitor 按仓库固定 commit 初始化；已有不同版本或本地修改保留，不自动 reset/merge |
+| 自有独立工具 | BTW、monitor 按仓库固定 commit 初始化；工作区干净且为 pin 祖先时自动 fast-forward 到新 commit；有本地修改或分叉时保留现场，不自动 reset/merge |
 
 每次维护重新查询远程版本，同一次操作安装刚验证的精确版本；不保存仓库版本锁文件。实际版本记录在本机 settings 和备份收据。不要用宽泛的 `pi update --extensions` 替代分类型维护。
 

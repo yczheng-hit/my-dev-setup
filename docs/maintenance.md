@@ -29,7 +29,7 @@ node scripts/maintain.mjs status        # 最近一次本机维护收据
 
 - **远程 npm/git**：查询最新稳定版／配置 ref，验证后更新；Git 有本地修改则保留并报告，不 reset/clean。
 - **本地补丁、自有扩展和适配器**：使用本 checkout，不查询、merge 或替换原第三方上游。
-- **BTW、monitor**：缺失时按自有仓库固定 commit 初始化；已有不同版本或本地修改时停止自动处理，保留现场。
+- **BTW、monitor**：缺失时按自有仓库固定 commit 初始化；工作区干净且当前 `HEAD` 为固定 commit 祖先时自动 fast-forward 到新 pin；有本地修改或分叉时停止自动处理，保留现场。
 
 不调用宽泛的 `pi update --extensions`，避免触及本地维护包或重置 Git 工作区。npm 自己的 `package-lock.json` 属包管理器产物，不是额外的仓库维护锁。
 
@@ -42,3 +42,18 @@ node scripts/maintain.mjs status        # 最近一次本机维护收据
 安装前的 Pi、npm 和 hashline 备份及维护收据保存在 `<agent-dir>/state/my-dev-setup/backup-*/`；配置备份位于 `~/.my-dev-setup-backups/`。失败直接报告部分变更和备份，不自动重试或在未来启动时接续。保留自定义文件与哈希冲突检查，不承诺全机器原子回滚。恢复方法见 [部署安全](deployment-safety.md)。
 
 从旧版延迟更新机制迁移时，更新入口会恢复原启动器，并将旧候选与旧锁标记归档；不再自动激活。
+
+## AI 部署自愈与下次更新收敛
+
+所有第三方 npm 包的后置补丁统一由 `scripts/run-npm-patches.mjs` 驱动，并在 `./bootstrap.sh` 的临时目录验证阶段前置执行（Fail-Closed）：
+
+1. **发现与自愈（禁止手改 `node_modules`）**
+   - 当上游新版本改变打包结构或 Pi 宿主 API 变动导致 `./bootstrap.sh` 被 `PATCH_MISMATCH` 或回归测试拦截时，**不要绕过验证强装，也不要直接手改 `~/.pi/agent/npm/node_modules/`**（下次更新会被清空）。
+   - 根据 stderr 输出的 `PATCH_MISMATCH`、`EXCERPT`、`INVARIANT` 定位改动：
+     - **可推送环境**：直接修复仓库内对应脚本（如 `scripts/devin-enterprise-rest.mjs`）或本地包兼容代码并补单测，重跑 `./bootstrap.sh` 通过后按需提交推送。
+     - **只读／暂不推送环境**：将适配好的同名补丁写入本机非托管目录 `~/.pi/agent/state/my-dev-setup/local-patches/<name>.mjs`（不脏仓库工作区，避免下次 `git pull` 冲突），再重跑 `./bootstrap.sh`。
+2. **下次更新自动收敛（避免历史残留与冲突）**
+   - 每次执行 `./bootstrap.sh` 时，`scripts/run-npm-patches.mjs` **始终优先试用仓库官方补丁**：
+     - 若官方补丁已通过，应用阶段（`setup.sh` 的 `--retire-obsolete`）会自动将过期的 `local-patches/<name>.mjs` 归档到 `local-patches/retired/` 并报告；
+     - 若官方补丁仍失败但本地覆盖存在，则回退使用本地覆盖并在输出中标明 `local-patch`。
+   - 若上一次自愈修改了仓库内已跟踪文件（如适配新版 Pi SDK）：下次更新拉取前先 `git fetch origin`；若远端 `origin/main` 已包含等价修复且验证通过，清理冗余本地修改后 fast-forward；否则在 `origin/main` 上 rebase 本地修复并重跑 `./bootstrap.sh`。

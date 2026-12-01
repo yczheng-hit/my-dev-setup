@@ -111,15 +111,57 @@ test('dirty remote git blocks before host/npm writes', () => {
   } finally { f.close(); }
 });
 
-test('repository-owned tool checkout mismatch never invokes pull/merge/reset', () => {
+test('repository-owned tool checkout: dirty or diverged mismatch never merges/resets; clean ancestor fast-forwards to pin', () => {
   const f = fixture(); try {
     fs.cpSync(path.join(repo, 'maintenance.json'), path.join(f.root, 'maintenance.json'));
     fs.cpSync(path.join(repo, 'pi/settings.json'), f.put('pi/settings.json'));
     f.put('tools.tsv', 'pi-btw-split\thttps://github.com/yczheng-hit/pi-btw-split.git\tmain\n');
     f.put('tools/pi-btw-split/.git', 'fixture');
-    const calls = [];
-    assert.throws(() => ensureRepositoryTools(f.root, (cmd, args) => { calls.push([cmd, args]); return 'b'.repeat(40); }), /differs from repository pin/);
-    assert.equal(calls.length, 1); assert.equal(calls[0][1].at(-1), 'HEAD');
+    const pin = JSON.parse(fs.readFileSync(path.join(repo, 'maintenance.json'), 'utf8')).toolCheckouts['pi-btw-split'].commit;
+
+    // 1. Dirty mismatch: refuses immediately without fetch/merge/reset.
+    const dirtyCalls = [];
+    assert.throws(() => ensureRepositoryTools(f.root, (cmd, args) => {
+      dirtyCalls.push([cmd, args]);
+      if (args.includes('rev-parse')) return 'b'.repeat(40);
+      if (args.includes('--porcelain')) return ' M extensions/btw.ts';
+      throw new Error(`unexpected call: ${args.join(' ')}`);
+    }), /dirty checkout differs from repository pin/);
+    assert.equal(dirtyCalls.length, 2);
+
+    // 2. Clean but diverged: fetch + ancestor check fails; never merges/resets.
+    const divergedCalls = [];
+    assert.throws(() => ensureRepositoryTools(f.root, (cmd, args) => {
+      divergedCalls.push([cmd, args]);
+      if (args.includes('rev-parse')) return 'b'.repeat(40);
+      if (args.includes('--porcelain')) return '';
+      if (args.includes('fetch')) return '';
+      if (args.includes('--is-ancestor')) throw new Error('not ancestor');
+      throw new Error(`unexpected call: ${args.join(' ')}`);
+    }), /checkout differs from repository pin/);
+    assert.ok(!divergedCalls.some(([, args]) => args.includes('merge') || args.includes('checkout') || args.includes('reset')));
+
+    // 3. Clean ancestor on branch: fast-forwards with --ff-only to the pinned commit.
+    const ffCalls = [];
+    ensureRepositoryTools(f.root, (cmd, args) => {
+      ffCalls.push([cmd, args]);
+      if (args.includes('rev-parse')) return 'a'.repeat(40);
+      if (args.includes('--porcelain')) return '';
+      if (args.includes('symbolic-ref')) return 'refs/heads/main';
+      return '';
+    });
+    assert.ok(ffCalls.some(([, args]) => args.includes('--ff-only') && args.includes(pin)));
+
+    // 4. Clean ancestor on detached HEAD: advances detached checkout to the pinned commit.
+    const detachedCalls = [];
+    ensureRepositoryTools(f.root, (cmd, args) => {
+      detachedCalls.push([cmd, args]);
+      if (args.includes('rev-parse')) return 'a'.repeat(40);
+      if (args.includes('--porcelain')) return '';
+      if (args.includes('symbolic-ref')) throw new Error('detached');
+      return '';
+    });
+    assert.ok(detachedCalls.some(([, args]) => args.includes('--detach') && args.includes(pin)));
   } finally { f.close(); }
 });
 test('a managed-root environment inherited by another Pi cannot change that Pi owner', () => {

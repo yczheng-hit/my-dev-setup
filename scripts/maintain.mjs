@@ -77,7 +77,21 @@ export function ensureRepositoryTools(repo, command = run) {
     const target = path.join(repo, 'tools', name);
     if (fs.existsSync(path.join(target, '.git'))) {
       const head = command('git', ['-C', target, 'rev-parse', 'HEAD']);
-      if (head !== rule.commit) throw new Error(`${name}: checkout differs from repository pin; preserve local work and reconcile explicitly (no automatic merge/reset).`);
+      if (head === rule.commit) continue;
+      if (command('git', ['-C', target, 'status', '--porcelain'])) {
+        throw new Error(`${name}: dirty checkout differs from repository pin; preserve local work and reconcile explicitly (no automatic merge/reset).`);
+      }
+      command('git', ['-C', target, 'fetch', '--quiet', 'origin']);
+      try {
+        command('git', ['-C', target, 'merge-base', '--is-ancestor', 'HEAD', rule.commit]);
+      } catch {
+        throw new Error(`${name}: checkout differs from repository pin; preserve local work and reconcile explicitly (no automatic merge/reset).`);
+      }
+      let onBranch = true;
+      try { command('git', ['-C', target, 'symbolic-ref', '-q', 'HEAD']); } catch { onBranch = false; }
+      if (onBranch) command('git', ['-C', target, 'merge', '--ff-only', rule.commit]);
+      else command('git', ['-C', target, 'checkout', '--quiet', '--detach', rule.commit]);
+      console.log(`updated\t${name}\tfast-forwarded to pinned ${rule.commit.slice(0, 7)}`);
       continue;
     }
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -150,10 +164,11 @@ async function prepare(repo, agentDir, target, installation) {
       if (fs.existsSync(path.join(dir, 'package.json'))) run(npm, ['install', '--prefix', dir, '--omit=dev', '--no-package-lock', '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund'], { env });
     }
     candidateSettings(repo, target, stageAgent, agentDir);
+    run(runtimeNode, [path.join(repo, 'scripts/run-npm-patches.mjs'), '--repo', repo, '--agent-dir', stageAgent, '--state-root', stateRoot(agentDir)], { env });
     run(runtimeNode, [path.join(repo, 'scripts/check-pi-extensions.mjs'), repo, '--host', host, '--agent-dir', stageAgent, '--settings', path.join(stageAgent, 'settings.json')], { env });
     const tests = ['scripts/test/herdr-prompts.test.mjs', 'scripts/test/scheduler-delivery.test.mjs',
       'scripts/test/ux-composition.test.mjs', 'scripts/test/codex-tool-switch.test.mjs', 'scripts/test/codex-tool-recovery.test.mjs', 'scripts/test/compaction-guidance.test.mjs', 'packages/pi-scheduler/test/prompt-edit.test.cjs', 'packages/pi-scheduler/test/readiness.test.cjs', 'packages/pi-agents-context/test/context.test.mjs',
-      'packages/pi-unread-navigation/test/extension.test.mjs'].map(file => path.join(repo, file));
+      'packages/pi-unread-navigation/test/extension.test.mjs', 'scripts/test/npm-patches.test.mjs'].map(file => path.join(repo, file));
     for (const file of tests) if (!fs.existsSync(file)) throw new Error(`Required candidate regression is missing: ${file}`);
     run(runtimeNode, ['--test', ...tests], { env: { ...env, PI_HOST_DIR: host } });
     return { stage, stageAgent, host };

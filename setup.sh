@@ -312,15 +312,11 @@ if [ "$DRY_RUN" = 0 ] && [ -f "$REPO/scripts/pi-restart-herdr-panes.mjs" ]; then
   log "linked     ~/.local/bin/pi-restart-herdr-panes"
 fi
 
-supi_headless="$PI_DIR/npm/node_modules/@mrclrchtr/supi-review/node_modules/@mrclrchtr/supi-code-intelligence/src/headless.ts"
-if [ "$DRY_RUN" = 0 ] && [ -f "$supi_headless" ]; then
-  supi_result="$(node "$REPO/scripts/supi-lazy-imports.mjs" "$supi_headless")"
-  log "supi-review $supi_result"
-fi
-devin_client="$PI_DIR/npm/node_modules/@buyong/pi-devin/src/core/client.ts"
-if [ "$DRY_RUN" = 0 ] && [ -f "$devin_client" ]; then
-  devin_result="$(node "$REPO/scripts/devin-enterprise-rest.mjs" "$devin_client")"
-  log "pi-devin    $devin_result"
+if [ "$DRY_RUN" = 0 ]; then
+  patch_out="$(node "$REPO/scripts/run-npm-patches.mjs" --repo "$REPO" --agent-dir "$PI_DIR" --retire-obsolete)"
+  while IFS= read -r patch_line; do
+    [ -z "$patch_line" ] || log "npm-patch  $patch_line"
+  done <<< "$patch_out"
 fi
 step "Done"
 if [ "$DRY_RUN" = 0 ] && [ "$problems" = 0 ] && [ "$CLEAN_BACKUPS" = 1 ]; then
