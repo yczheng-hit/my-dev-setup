@@ -16,7 +16,10 @@ export default function compactionGuidance(pi: ExtensionAPI): void {
     const providerRetry = settings.getProviderRetrySettings();
     const timeout = providerRetry.timeoutMs ?? settings.getHttpIdleTimeoutMs();
     const telemetry = process.env.PI_TELEMETRY;
-    const attributed = telemetry === undefined ? settings.getEnableInstallTelemetry() : /^(1|true|yes)$/i.test(telemetry);
+    const settingsWithTelemetry = settings as { getEnableInstallTelemetry?: () => boolean };
+    const attributed = telemetry === undefined
+      ? (typeof settingsWithTelemetry.getEnableInstallTelemetry === "function" ? settingsWithTelemetry.getEnableInstallTelemetry() : true)
+      : /^(1|true|yes)$/i.test(telemetry);
     const stream: StreamFn = (target, context, options) => ctx.modelRegistry.streamSimple(target, context, {
       ...options,
       identity: { userAgent: "detailed", version: VERSION, attribution: attributed ? PI_ATTRIBUTION : null },
