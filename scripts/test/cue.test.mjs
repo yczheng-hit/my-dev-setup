@@ -64,16 +64,18 @@ test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly bo
   assert.equal(parseCueOutput("SILENT"), null);
   assert.equal(parseCueOutput("```\nSILENT\n```"), null);
   assert.deepEqual(
-    parseCueOutput("│ 追问：第一问\n- 追问：第二问\n盲区：第三条\n机制：第四条\n第五条\n第六条\n多余第七行"),
-    ["追问：第一问", "追问：第二问", "盲区：第三条", "机制：第四条", "第五条", "第六条"],
+    parseCueOutput("│ ⚡ 第一句点破\n- → 第二句追问\n多余第三行"),
+    ["⚡ 第一句点破", "→ 第二句追问"],
   );
 
   const plainTheme = { fg: (_c, t) => t, bold: (t) => t };
-  const rendered = renderCueLines(["追问：下次升级怎么靠门禁自动拦住？", "盲区：未测 /tree 分支恢复。", "机制：补单测覆盖。"], 50, plainTheme);
+  const rendered = renderCueLines(["⚡ 这里其实做重了。", "→ 能不能直接砍掉复杂配置？"], 200, plainTheme);
   assert.ok(rendered[0].startsWith("── cue ─"));
-  assert.ok(rendered.at(-1).startsWith("─────"));
-  assert.ok(rendered.some((l) => l.includes("追问：")));
-  assert.ok(rendered.some((l) => l.includes("盲区：")));
+  assert.equal(rendered[0].length, 76, "ultrawide terminal capped at comfortable 76-col sticky-note width");
+  assert.equal(rendered.at(-1).length, 76);
+  assert.ok(rendered.includes(""), "blank breathing line between insight and question");
+  assert.ok(rendered.some((l) => l.includes("⚡ ")));
+  assert.ok(rendered.some((l) => l.includes("→ ")));
   for (const line of rendered) {
     assert.ok(!line.includes("│"), `no vertical border in rendered line: ${line}`);
   }
@@ -166,12 +168,12 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     assert.equal(calls.length, 1);
     assert.equal(calls[0].options.reasoning, "high");
 
-    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "? 这个改动能防止下次更新失效吗？\n+ 盲区：未测多机并发。" }] });
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "⚡ 这里其实做重了。\n→ 能不能直接砍掉复杂配置？" }] });
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(appendedEntries.length, 1, "cue appended as custom entry after settled");
     assert.equal(appendedEntries[0].customType, "cue-nudge");
     const renderedComp = entryRenderers.get("cue-nudge")({ data: appendedEntries[0].data }, {}, { fg: (_c, t) => t, bold: (t) => t });
-    assert.ok(renderedComp && renderedComp.render(60).some((l) => l.includes("追问：")));
+    assert.ok(renderedComp && renderedComp.render(60).some((l) => l.includes("⚡ ")));
 
     // 3. Stale guard: user submits input while cue request is still in-flight -> result dropped
     appendedEntries.length = 0;
@@ -235,4 +237,25 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test("summarizeRecentBranch marks truncations explicitly and preserves final reply + edit diffs", async () => {
+  const { summarizeRecentBranch } = await loadCue();
+  const longDiff = "diff-line\n".repeat(120); // 1200 chars (< 1500)
+  const longRead = Array.from({ length: 30 }, (_, i) => `read-line-${i}`).join("\n");
+  const finalReply = "总结要点：".repeat(500); // 2500 chars (< 4000)
+
+  const branch = [
+    { type: "message", id: "u1", message: { role: "user", content: "检查并修改", timestamp: 1 } },
+    { type: "message", id: "a1", message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }, { type: "toolCall", id: "c2", name: "replace", arguments: { remove_from: "a", remove_to: "b" } }], stopReason: "toolUse", timestamp: 2 } },
+    { type: "message", id: "r1", message: { role: "toolResult", toolCallId: "c1", toolName: "read", content: [{ type: "text", text: longRead }], isError: false, timestamp: 3 } },
+    { type: "message", id: "r2", message: { role: "toolResult", toolCallId: "c2", toolName: "replace", content: [{ type: "text", text: longDiff }], isError: false, timestamp: 4 } },
+    { type: "message", id: "a2", message: { role: "assistant", content: [{ type: "text", text: finalReply }], stopReason: "stop", timestamp: 5 } },
+  ];
+
+  const summary = summarizeRecentBranch(branch, 16);
+  assert.ok(summary.transcript.includes("[…truncated, 30 lines /"), "long read explicitly marked truncated");
+  assert.ok(summary.transcript.includes(longDiff.trim()), "edit diff preserved up to 1500 chars without truncation");
+  assert.ok(summary.transcript.includes(finalReply), "final assistant reply preserved up to 4000 chars");
 });

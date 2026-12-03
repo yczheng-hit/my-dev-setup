@@ -55,15 +55,15 @@ const FALLBACK_CORE = [
 ].join("\n");
 
 const FALLBACK_CUE_PROMPT = [
-  "你是站在用户身边的轻量思维提示员（对**用户**说话，不是对主 Agent 说话）。",
-  "先判断这一轮值不值得出声（严格沉默优先）：",
-  "- 闲聊、简单问答、常规读文件/小改动、或主 Agent 已经把验证和边界都交代清楚 → 只输出一个词：SILENT",
-  "- 只有到达关键拐点（方案拍板、根因结案、反复试错、准备提交/汇报、或主 Agent 漏掉了关键边界、隐含假设、二阶影响或验证闭环）时，才出声。",
-  "出声时的格式要求（既好扫读、又把话说透，方便用户直接鼠标复制正文，严禁写标题、代码块、寒暄或左右边框）：",
-  "- 输出 2–4 条，每条独立一行，用 1–2 句完整大白话（约 40–100 字）讲清具体文件/场景 + 为什么有坑：",
-  "  - `追问：`（1–2 条）给用户可直接复制发给主 Agent 的具体问题；",
-  "  - `盲区：`（1–2 条）点破人脑容易忽略的隐含前提、二阶影响或验证缺口；",
-  "  - `机制：`（0–1 条，可选）提示怎么靠测试、脚本或门禁防下次再犯。",
+  "你是坐在用户旁边的聪明搭档（对**用户**说话，不是对主 Agent 说话），像随手拍肩膀递一张便利贴一样提醒他。",
+  "以下情况一律只输出一个词 SILENT（70–80% 的轮次都应沉默）：",
+  "- 常规改代码、跑测试、闲聊、简单问答、或主 Agent 已把事办妥；",
+  "- 任何 QA 抠字眼、万金油套话（“单测不代表真机实测”“建议 /reload 验证”）、微观代码洁癖（“防漂移一致性测试”）。",
+  "只有遇到真正高杠杆的点才出声：方向做重了有更简解法、在治标不治本、有真会翻车的隐形代价、或反直觉但很值钱的视角。",
+  "防脑补纪律：你看的是带 `[…truncated]` 的摘要，看不全的地方严禁断言“漏写了/有 Bug”，只能用确认口吻追问。",
+  "每次只说 1 个最值钱的点，严格输出 2 行（每行 1 句完整大白话，约 25–65 字，严禁标题/代码块/工单标签）：",
+  "- 第 1 行以 `⚡ ` 开头：一句直球、带点反直觉的点破；",
+  "- 第 2 行以 `→ ` 开头：一句用户可直接复制发给主 Agent 的尖锐追问（不需追问可省略）。",
 ].join("\n");
 
 function getAgentDir(): string {
@@ -211,7 +211,14 @@ function extractText(content: unknown): string {
     .join("\n");
 }
 
-function summarizeRecentBranch(branch: readonly SessionEntry[], maxMessages: number): {
+const DIFF_TOOL_NAMES = new Set(["replace", "replace_match", "insert", "write", "edit", "apply_patch", "move", "copy"]);
+
+function clipWithMarker(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)} […truncated, ${text.length} chars total]`;
+}
+
+export function summarizeRecentBranch(branch: readonly SessionEntry[], maxMessages: number): {
   transcript: string;
   lastUserText: string;
   lastAssistantText: string;
@@ -264,25 +271,51 @@ function summarizeRecentBranch(branch: readonly SessionEntry[], maxMessages: num
       ? [allLlm[lastUserIdx], ...allLlm.slice(windowStart)]
       : allLlm.slice(windowStart);
 
+  let lastAssistantWindowIdx = -1;
+  for (let i = windowed.length - 1; i >= 0; i--) {
+    if ((windowed[i] as any)?.role === "assistant") {
+      lastAssistantWindowIdx = i;
+      break;
+    }
+  }
+
   const lines: string[] = [];
-  for (const m of windowed as any[]) {
+  for (let idx = 0; idx < windowed.length; idx++) {
+    const m: any = windowed[idx];
     if (m.role === "user") {
       const text = extractText(m.content).trim();
-      if (text) lines.push(`[USER]\n${text.slice(0, 1200)}`);
+      if (text) lines.push(`[USER]\n${clipWithMarker(text, 1500)}`);
     } else if (m.role === "assistant") {
       const text = extractText(m.content).trim();
       const tools = Array.isArray(m.content)
         ? m.content
             .filter((b: any) => b?.type === "toolCall")
-            .map((b: any) => `${b.name}(${JSON.stringify(b.arguments ?? {}).slice(0, 100)})`)
+            .map((b: any) => `${b.name}(${clipWithMarker(JSON.stringify(b.arguments ?? {}), 140)})`)
         : [];
       const parts: string[] = [];
       if (tools.length > 0) parts.push(`tools: ${tools.join(", ")}`);
-      if (text) parts.push(text.slice(0, 1600));
+      const textLimit = idx === lastAssistantWindowIdx ? 4000 : 1600;
+      if (text) parts.push(clipWithMarker(text, textLimit));
       if (parts.length > 0) lines.push(`[ASSISTANT]\n${parts.join("\n")}`);
     } else if (m.role === "toolResult") {
-      const preview = extractText(m.content).trim().split("\n").slice(0, 3).join(" / ").slice(0, 240);
-      lines.push(`[TOOL ${m.toolName ?? "tool"}${m.isError ? " ERROR" : ""}] ${preview}`);
+      const raw = extractText(m.content).trim();
+      const toolName = String(m.toolName ?? "tool");
+      let preview: string;
+      if (m.isError) {
+        preview = clipWithMarker(raw, 1000);
+      } else if (DIFF_TOOL_NAMES.has(toolName)) {
+        preview = clipWithMarker(raw, 1500);
+      } else {
+        const rawLines = raw.split("\n");
+        const head = rawLines.slice(0, 6).join("\n");
+        if (rawLines.length > 6 || head.length > 360) {
+          const clippedHead = head.length > 360 ? head.slice(0, 360) : head;
+          preview = `${clippedHead} […truncated, ${rawLines.length} lines / ${raw.length} chars total]`;
+        } else {
+          preview = head;
+        }
+      }
+      lines.push(`[TOOL ${toolName}${m.isError ? " ERROR" : ""}] ${preview}`);
     }
   }
 
@@ -319,15 +352,18 @@ export function parseCueOutput(raw: string): string[] | null {
   if (!cleaned || /^SILENT\b/i.test(cleaned)) return null;
   const lines = cleaned
     .split("\n")
-    .map((line) => line.replace(/^[│┃|\s•*-]+(?=(?:追问|盲区|机制|建议|\?|\+))/, "").replace(/^[│┃|]+\s*/, "").trim())
+    .map((line) => line.replace(/^[│┃|\s•*-]+(?=(?:⚡|💡|→|追问|盲区|机制|建议|\?|\+))/, "").replace(/^[│┃|]+\s*/, "").trim())
     .filter((line) => line.length > 0 && !/^#{1,6}\s/.test(line) && !/^[-─━]+$/.test(line));
   if (lines.length === 0 || /^SILENT\b/i.test(lines[0])) return null;
-  return lines.slice(0, 6);
+  return lines.slice(0, 2);
 }
 
+const CUE_MAX_WIDTH = 76;
+
 /**
- * Top and bottom horizontal rules ONLY — zero left/right vertical borders so macOS
- * terminal drag-selection copies pure text without box-drawing characters.
+ * Compact sticky-note rendering (capped at 76 cols for comfortable reading on ultrawide
+ * terminals), top and bottom horizontal rules ONLY — zero left/right vertical borders so
+ * macOS terminal drag-selection copies pure text without box-drawing characters.
  */
 export function renderCueLines(
   cueLines: readonly string[],
@@ -335,30 +371,29 @@ export function renderCueLines(
   theme: { fg: (color: any, text: string) => string; bold: (text: string) => string },
 ): string[] {
   if (width <= 0 || cueLines.length === 0) return [];
+  const boxWidth = Math.min(width, CUE_MAX_WIDTH);
   const label = "── cue ";
   const top =
-    visibleWidth(label) >= width
-      ? truncateToWidth(label, width, "")
-      : `${label}${"─".repeat(Math.max(0, width - visibleWidth(label)))}`;
-  const bottom = "─".repeat(width);
+    visibleWidth(label) >= boxWidth
+      ? truncateToWidth(label, boxWidth, "")
+      : `${label}${"─".repeat(Math.max(0, boxWidth - visibleWidth(label)))}`;
+  const bottom = "─".repeat(boxWidth);
   const out: string[] = [theme.fg("dim", top)];
-  for (const rawLine of cueLines) {
+  cueLines.forEach((rawLine, index) => {
+    if (index > 0) out.push("");
     let styled: string;
-    const tagMatch = rawLine.match(/^(追问|盲区|机制|建议)([：:])\s*(.*)$/);
-    if (tagMatch) {
-      const [, tag, sep, rest] = tagMatch;
-      const color = tag === "追问" ? "accent" : tag === "盲区" ? "warning" : "success";
-      styled = `${theme.fg(color, theme.bold(`${tag}${sep}`))} ${rest}`;
-    } else if (rawLine.startsWith("? ")) {
-      styled = `${theme.fg("accent", theme.bold("追问："))} ${rawLine.slice(2)}`;
-    } else if (rawLine.startsWith("+ ")) {
-      styled = `${theme.fg("warning", theme.bold("盲区："))} ${rawLine.slice(2)}`;
+    if (rawLine.startsWith("⚡ ")) {
+      styled = `${theme.fg("warning", theme.bold("⚡"))} ${rawLine.slice(2)}`;
+    } else if (rawLine.startsWith("💡 ")) {
+      styled = `${theme.fg("warning", theme.bold("💡"))} ${rawLine.slice(2)}`;
+    } else if (rawLine.startsWith("→ ")) {
+      styled = `${theme.fg("accent", theme.bold("→"))} ${rawLine.slice(2)}`;
     } else {
       styled = rawLine;
     }
-    const wrapped = wrapTextWithAnsi(styled, Math.max(1, width));
+    const wrapped = wrapTextWithAnsi(styled, Math.max(1, boxWidth));
     for (const part of wrapped) out.push(part);
-  }
+  });
   out.push(theme.fg("dim", bottom));
   return out;
 }
