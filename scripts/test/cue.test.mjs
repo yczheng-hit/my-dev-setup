@@ -4,24 +4,38 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
-const host =
-  process.env.PI_HOST_DIR ||
-  "/Users/yuchzheng/.local/share/fnm/node-versions/v24.20.0/installation/lib/node_modules/@earendil-works/pi-coding-agent";
+function findHost() {
+  if (process.env.PI_HOST_DIR) return process.env.PI_HOST_DIR;
+  const bin = spawnSync("sh", ["-c", "command -v pi"], { encoding: "utf8" }).stdout?.trim();
+  if (bin) {
+    for (let dir = path.dirname(fs.realpathSync(bin)); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      try {
+        if (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).name === "@earendil-works/pi-coding-agent") {
+          return dir;
+        }
+      } catch {}
+    }
+  }
+  return undefined;
+}
+
+const host = findHost();
 
 async function loadCue() {
+  if (!host) throw new Error("Set PI_HOST_DIR or install pi on PATH to run cue tests");
   const req = createRequire(path.join(host, "package.json"));
   const { createJiti } = req("jiti");
-  const jiti = createJiti(import.meta.url, {
-    fsCache: false,
-    alias: {
-      "@earendil-works/pi-coding-agent": path.join(host, "dist/index.js"),
-      "@earendil-works/pi-ai": path.join(host, "node_modules/@earendil-works/pi-ai/dist/index.js"),
-      "@earendil-works/pi-tui": path.join(host, "node_modules/@earendil-works/pi-tui/dist/index.js"),
-    },
-  });
+  const alias = { "@earendil-works/pi-coding-agent": path.join(host, "dist/index.js") };
+  for (const name of ["pi-ai", "pi-tui", "pi-agent-core"]) {
+    const pkg = `@earendil-works/${name}`;
+    const resolved = req.resolve.paths(pkg)?.map((base) => path.join(base, `${pkg}/dist/index.js`)).find((file) => fs.existsSync(file));
+    if (resolved) alias[pkg] = resolved;
+  }
+  const jiti = createJiti(import.meta.url, { fsCache: false, alias });
   return jiti.import(path.join(repo, "pi/extensions/cue.ts"));
 }
 
