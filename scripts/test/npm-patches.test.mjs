@@ -122,3 +122,116 @@ console.log("patched\\tlocal override applied");
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+const advisorGateScript = path.join(repo, "scripts/advisor-confidence-gate.mjs");
+
+test("advisor-confidence-gate patches pi-omp-advisor idempotently and fails closed on mismatch", () => {
+  const root = mkTempDir("advisor-gate-");
+  try {
+    const pkg = path.join(root, "pi-omp-advisor");
+    fs.mkdirSync(path.join(pkg, "src/advisor"), { recursive: true });
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "pi-omp-advisor", version: "0.7.4" }));
+    fs.writeFileSync(
+      path.join(pkg, "src/advisor/watchdog-config.ts"),
+      `export interface DiscoveredAdvisors {
+  /** Top-level \`notebook: true|false\`: the optional advisor notebook (default off). */
+  notebook: boolean | undefined;
+}
+export async function discoverAdvisorConfigs() {
+  let notebook: boolean | undefined;
+  let parsedAnyConfig = false;
+  for (const item of []) {
+    const doc = {} as any;
+    if (typeof doc.notebook === "boolean") {
+      notebook = doc.notebook;
+    } else if (doc.notebook !== undefined) {
+      console.error(\`[pi-omp-advisor] advisor config \${item.path}: ignoring invalid "notebook" (expected true or false)\`);
+    }
+  }
+  return {
+    notebook,
+    configFound: parsedAnyConfig,
+  };
+}
+`,
+    );
+    fs.writeFileSync(
+      path.join(pkg, "src/advisor/orchestrator.ts"),
+      `export class AdvisorOrchestrator {
+  #notebookEnabled = false;
+  async start(configs: any) {
+    this.#notebookEnabled = configs.notebook === true;
+  }
+  #routeAdvice(noteRecord: any, severity: any) {
+    if (this.#paused) {
+      this.#host.preserveAdvice(noteRecord);
+      return;
+    }
+  }
+  setPreserveOnly(value: boolean): void {
+    this.#preserveOnly = value;
+  }
+}
+export interface DiscoveredAdvisorsLike {
+  notebook?: boolean;
+}
+`,
+    );
+    fs.writeFileSync(
+      path.join(pkg, "src/index.ts"),
+      `const ADVISOR_COMMAND_COMPLETIONS = [
+  { value: "help", label: "help", description: "Show commands, shortcuts, and delivery behavior" },
+];
+export default function () {
+  let advisorPaused = false;
+  function reportAdvisorProblem(message: string): void {
+    const mode = (sessionContext?.mode ?? lastMode) as string | undefined;
+    if (mode !== "tui" && mode !== "interactive") console.error(\`[pi-omp-advisor] \${message}\`);
+  }
+  function updateInboxWidget() {
+          return \`  \${styledMarker} \${source}\${title}\${theme.fg("dim", notePreview(item, 120))}\`;
+  }
+  function releaseInboxAheadOfPrompt(): void {
+    deliverQueuedAdvice([...inbox.items], "aheadOfPrompt");
+  }
+  function releaseInboxIntoActiveRun(): void {
+    deliverQueuedAdvice([...inbox.items], "intoRun");
+  }
+  async function start(discovered: any) {
+      lastDiscoveredConfigs = discovered;
+      if (advisorPaused) await orchestrator.setPaused(true);
+  }
+  function cmd(first: string) {
+    if (first === "off") {
+      return;
+    }
+  }
+}
+`,
+    );
+
+    let res = spawnSync(process.execPath, [advisorGateScript, pkg], { encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^patched\t.*3 file\(s\)/);
+
+    // Idempotent second run
+    res = spawnSync(process.execPath, [advisorGateScript, pkg], { encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^unchanged\t/);
+
+    // Fail-closed mismatch on altered upstream layout (no partial write)
+    const badPkg = path.join(root, "bad-advisor");
+    fs.mkdirSync(path.join(badPkg, "src/advisor"), { recursive: true });
+    fs.writeFileSync(path.join(badPkg, "package.json"), JSON.stringify({ name: "pi-omp-advisor", version: "0.9.0" }));
+    fs.writeFileSync(path.join(badPkg, "src/advisor/watchdog-config.ts"), "export const changed = true;\n");
+    fs.writeFileSync(path.join(badPkg, "src/advisor/orchestrator.ts"), "export const changed = true;\n");
+    fs.writeFileSync(path.join(badPkg, "src/index.ts"), "export const changed = true;\n");
+    res = spawnSync(process.execPath, [advisorGateScript, badPkg], { encoding: "utf8" });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /PATCH_MISMATCH\tadvisor-confidence-gate\tpkg=pi-omp-advisor@0\.9\.0/);
+    assert.match(res.stderr, /INVARIANT\t/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

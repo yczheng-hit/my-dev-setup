@@ -23,6 +23,11 @@ export const NPM_PATCHES = [
     script: "scripts/devin-enterprise-rest.mjs",
     targetRel: "npm/node_modules/@buyong/pi-devin",
   },
+  {
+    name: "advisor-confidence-gate",
+    script: "scripts/advisor-confidence-gate.mjs",
+    targetRel: "npm/node_modules/pi-omp-advisor",
+  },
 ];
 
 function parseArgs(argv) {

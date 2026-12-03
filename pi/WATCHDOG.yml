@@ -1,1 +1,14 @@
-main: false
+main: true
+subagents: false
+notebook: true
+immuneTurns: 4
+maxBehind: 3
+flushOnSettled: true
+deliveryMode: safe
+
+advisors:
+  - name: advisor
+    model: openrouter/moonshotai/kimi-k3.1-pro:high
+    tools: [read, grep, glob, ls]
+    contextTokens: 200000
+    includePrimaryThinking: true
