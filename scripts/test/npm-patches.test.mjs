@@ -190,6 +190,7 @@ export default function () {
     if (mode !== "tui" && mode !== "interactive") console.error(\`[pi-omp-advisor] \${message}\`);
   }
   function updateInboxWidget() {
+        theme.fg("warning", theme.bold(\`Advisor inbox · \${items.length} queued\`)) +
           return \`  \${styledMarker} \${source}\${title}\${theme.fg("dim", notePreview(item, 120))}\`;
   }
   function releaseInboxAheadOfPrompt(): void {
@@ -198,14 +199,29 @@ export default function () {
   function releaseInboxIntoActiveRun(): void {
     deliverQueuedAdvice([...inbox.items], "intoRun");
   }
+  function onTree() {
+    if (primary.running && !advisorPaused && ctx.signal?.aborted !== true) deliverQueuedAdvice(restored, "intoRun");
+  }
   async function start(discovered: any) {
       lastDiscoveredConfigs = discovered;
       if (advisorPaused) await orchestrator.setPaused(true);
+  }
+  async function menu() {
+      const inboxLabel = \`Inbox (\${inbox.items.length} queued)\`;
+      const options = [
+        inboxLabel,
+        ...(inbox.items.length > 0 ? [] : []),
+      ];
+      if (choice === inboxLabel) {
+        await showAdvisorInbox(ctx);
+        continue;
+      }
   }
   function cmd(first: string) {
     if (first === "off") {
       return;
     }
+    ctx.ui.notify(\`pi-omp-advisor: \${state}\${subagentNote}\${hostErrorNote}\`, hostError || overview.some(s => isAdvisorFailureStatus(s.status)) ? "warning" : "info");
   }
 }
 `,

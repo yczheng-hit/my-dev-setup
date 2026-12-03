@@ -196,6 +196,72 @@ const plans = [
         invariant: "Render full wrapped multi-line advisory text in the Advisor inbox widget above the editor.",
       },
       {
+        hint: "Advisor inbox ·",
+        find: '        theme.fg("warning", theme.bold(`Advisor inbox · ${items.length} queued`)) +',
+        replace:
+          '        theme.fg("warning", theme.bold(`Advisor inbox · ${items.length} queued`)) +\n' +
+          '          theme.fg("dim", ` · mode: ${deliveryMode}`) +',
+        doneCheck: '· mode: ${deliveryMode}',
+        invariant: "Show active deliveryMode in the Advisor inbox widget header.",
+      },
+      {
+        hint: 'deliverQueuedAdvice(restored, "intoRun")',
+        find: '    if (primary.running && !advisorPaused && ctx.signal?.aborted !== true) deliverQueuedAdvice(restored, "intoRun");',
+        replace:
+          '    if (primary.running && !advisorPaused && ctx.signal?.aborted !== true) {\n' +
+          '      const minRank = deliveryModeMinRank(deliveryMode);\n' +
+          '      const eligibleRestored = restored.filter(item => severityRank(item.severity) >= minRank);\n' +
+          '      if (eligibleRestored.length > 0) deliverQueuedAdvice(eligibleRestored, "intoRun");\n' +
+          '    }',
+        doneCheck: 'const eligibleRestored = restored.filter',
+        invariant: "Filter restored inbox notes after /tree branch switch by deliveryMode.",
+      },
+      {
+        hint: 'const inboxLabel = `Inbox',
+        find: '      const inboxLabel = `Inbox (${inbox.items.length} queued)`;',
+        replace:
+          '      const inboxLabel = `Inbox (${inbox.items.length} queued)`;\n' +
+          '      const modeLabel = `Delivery mode: ${deliveryMode} (notify / safe / auto)…`;',
+        doneCheck: 'const modeLabel = `Delivery mode: ${deliveryMode}',
+        invariant: "Expose deliveryMode picker label in /advisor interactive menu.",
+      },
+      {
+        hint: "inboxLabel,",
+        find: "        inboxLabel,\n        ...(inbox.items.length > 0",
+        replace: "        inboxLabel,\n        modeLabel,\n        ...(inbox.items.length > 0",
+        doneCheck: "        modeLabel,\n        ...(inbox.items.length > 0",
+        invariant: "Include deliveryMode picker in /advisor menu options.",
+      },
+      {
+        hint: "if (choice === inboxLabel)",
+        find: "      if (choice === inboxLabel) {\n        await showAdvisorInbox(ctx);\n        continue;\n      }",
+        replace:
+          "      if (choice === inboxLabel) {\n        await showAdvisorInbox(ctx);\n        continue;\n      }\n" +
+          "      if (choice === modeLabel) {\n" +
+          '        const picked = await ctx.ui.select("Advisor 投递模式", [\n' +
+          '          "notify — 纯提醒（全部留在上方收件箱，绝不自动插入主工作流）",\n' +
+          '          "safe — 保守插入（仅致命 blocker 自动介入，nit/concern 留在收件箱）",\n' +
+          '          "auto — 普通插入（高把握 concern + blocker 自动介入，nit 留在收件箱）",\n' +
+          '          "Back",\n' +
+          "        ]);\n" +
+          '        if (picked && picked !== "Back") {\n' +
+          '          const chosen = picked.split(" ")[0] as AdvisorDeliveryMode;\n' +
+          '          await handleCommand(`mode ${chosen}`, ctx);\n' +
+          "        }\n" +
+          "        continue;\n" +
+          "      }",
+        doneCheck: "if (choice === modeLabel)",
+        invariant: "Handle interactive deliveryMode selection in /advisor menu.",
+      },
+      {
+        hint: "pi-omp-advisor: ${state}",
+        find: '    ctx.ui.notify(`pi-omp-advisor: ${state}${subagentNote}${hostErrorNote}`, hostError || overview.some(s => isAdvisorFailureStatus(s.status)) ? "warning" : "info");',
+        replace:
+          '    ctx.ui.notify(`pi-omp-advisor: ${state} · mode: ${deliveryMode}${subagentNote}${hostErrorNote}`, hostError || overview.some(s => isAdvisorFailureStatus(s.status)) ? "warning" : "info");',
+        doneCheck: '${state} · mode: ${deliveryMode}',
+        invariant: "Report current deliveryMode in /advisor status.",
+      },
+      {
         hint: "function releaseInboxAheadOfPrompt()",
         find: '    deliverQueuedAdvice([...inbox.items], "aheadOfPrompt");',
         replace:
@@ -249,6 +315,7 @@ const plans = [
           '      deliveryModeOverride = target;\n' +
           '      deliveryMode = target;\n' +
           '      orchestrator?.setDeliveryMode(target);\n' +
+          '      updateInboxWidget(ctx);\n' +
           '      ctx.ui.notify(`Advisor 已切换为 ${target} — ${labels[target]}`, "info");\n' +
           '      return;\n' +
           '    }\n' +
