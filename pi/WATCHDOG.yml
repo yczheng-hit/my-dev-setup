@@ -1,4 +1,4 @@
-main: true
+main: false
 subagents: false
 notebook: true
 immuneTurns: 4

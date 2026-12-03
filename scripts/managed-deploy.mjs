@@ -135,6 +135,12 @@ export function buildPlan({ repo, agentDir, home = os.homedir(), herdrDir = path
   for (const name of ['keybindings.json', 'pi-cc-extensions.json', 'WATCHDOG.yml', 'WATCHDOG.md']) add(path.join(agentDir, name), source(name));
   if (exists(path.join(repo, 'pi/sol-pi.json'))) seedConfig(path.join(agentDir, 'sol-pi.json'), source('sol-pi.json'), 'config');
   for (const file of walk(path.join(repo, 'pi/themes'))) add(path.join(agentDir, 'themes', path.relative(path.join(repo, 'pi/themes'), file)), fs.readFileSync(file));
+  for (const file of walk(path.join(repo, 'pi/cue'))) {
+    const relative = path.relative(path.join(repo, 'pi/cue'), file);
+    const target = path.join(agentDir, 'cue', relative), bytes = fs.readFileSync(file);
+    if (relative === 'config.json') seedConfig(target, bytes, 'config');
+    else add(target, bytes, 'config');
+  }
   seedConfig(path.join(path.dirname(agentDir), 'permissions.json'), source('permissions.json'), 'config');
   merge('openai-codex-compat.json', path.join(agentDir, 'openai-codex-compat.json'), (repoVal) => {
     const localCodex = readObject(path.join(agentDir, 'openai-codex-compat.json'));

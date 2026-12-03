@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "model": "openrouter/moonshotai/kimi-k3.1-pro:high",
+  "maxRecentMessages": 16,
+  "minReplyChars": 40
+}

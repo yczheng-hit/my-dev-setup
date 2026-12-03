@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const repo = fileURLToPath(new URL("../..", import.meta.url));
+const host =
+  process.env.PI_HOST_DIR ||
+  "/Users/yuchzheng/.local/share/fnm/node-versions/v24.20.0/installation/lib/node_modules/@earendil-works/pi-coding-agent";
+
+async function loadCue() {
+  const req = createRequire(path.join(host, "package.json"));
+  const { createJiti } = req("jiti");
+  const jiti = createJiti(import.meta.url, {
+    fsCache: false,
+    alias: {
+      "@earendil-works/pi-coding-agent": path.join(host, "dist/index.js"),
+      "@earendil-works/pi-ai": path.join(host, "node_modules/@earendil-works/pi-ai/dist/index.js"),
+      "@earendil-works/pi-tui": path.join(host, "node_modules/@earendil-works/pi-tui/dist/index.js"),
+    },
+  });
+  return jiti.import(path.join(repo, "pi/extensions/cue.ts"));
+}
+
+test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly borderless rendering", async () => {
+  const {
+    resolveCueModel,
+    shouldRunCueForTurn,
+    parseCueOutput,
+    renderCueLines,
+    formatCueStatusBar,
+    formatModelWithEffort,
+  } = await loadCue();
+
+  const kimi = { provider: "openrouter", id: "moonshotai/kimi-k3.1-pro", reasoning: true };
+  const resolved = resolveCueModel("openrouter/moonshotai/kimi-k3.1-pro:high", [kimi]);
+  assert.equal(resolved?.model, kimi);
+  assert.equal(resolved?.thinkingLevel, "high");
+  assert.equal(resolveCueModel("openrouter/moonshotai/kimi-k3.1-pro:high", []), undefined);
+  assert.equal(formatModelWithEffort("openrouter/moonshotai/kimi-k3.1-pro:high", "medium"), "openrouter/moonshotai/kimi-k3.1-pro:medium");
+  assert.equal(formatModelWithEffort("openrouter/moonshotai/kimi-k3.1-pro:high", "off"), "openrouter/moonshotai/kimi-k3.1-pro");
+
+  assert.equal(formatCueStatusBar({ enabled: true, running: false, modelSelector: "openrouter/moonshotai/kimi-k3.1-pro:high", thinkingLevel: "high" }), "cue: kimi-k3.1-pro:high ON");
+  assert.equal(formatCueStatusBar({ enabled: true, running: true, modelSelector: "openrouter/moonshotai/kimi-k3.1-pro:high", thinkingLevel: "high" }), "cue: kimi-k3.1-pro:high …");
+  assert.equal(formatCueStatusBar({ enabled: false, running: false, missingModel: true }), "cue: OFF (no model) ⚠");
+  assert.equal(formatCueStatusBar({ enabled: false, running: false, missingModel: false }), "cue: OFF");
+
+  assert.equal(
+    shouldRunCueForTurn({ lastUserText: "hi", lastAssistantText: "你好！", hadToolCallsInLastTurn: false, lastStopReason: "stop", minReplyChars: 120 }),
+    false,
+  );
+  assert.equal(
+    shouldRunCueForTurn({ lastUserText: "hi", lastAssistantText: "已改完。", hadToolCallsInLastTurn: true, lastStopReason: "stop", minReplyChars: 120 }),
+    true,
+  );
+  assert.equal(
+    shouldRunCueForTurn({ lastUserText: "分析下架构", lastAssistantText: "x".repeat(200), hadToolCallsInLastTurn: false, lastStopReason: "aborted", minReplyChars: 120 }),
+    false,
+  );
+
+  assert.equal(parseCueOutput("SILENT"), null);
+  assert.equal(parseCueOutput("```\nSILENT\n```"), null);
+  assert.deepEqual(
+    parseCueOutput("│ 追问：第一问\n- 追问：第二问\n盲区：第三条\n机制：第四条\n第五条\n第六条\n多余第七行"),
+    ["追问：第一问", "追问：第二问", "盲区：第三条", "机制：第四条", "第五条", "第六条"],
+  );
+
+  const plainTheme = { fg: (_c, t) => t, bold: (t) => t };
+  const rendered = renderCueLines(["追问：下次升级怎么靠门禁自动拦住？", "盲区：未测 /tree 分支恢复。", "机制：补单测覆盖。"], 50, plainTheme);
+  assert.ok(rendered[0].startsWith("── cue ─"));
+  assert.ok(rendered.at(-1).startsWith("─────"));
+  assert.ok(rendered.some((l) => l.includes("追问：")));
+  assert.ok(rendered.some((l) => l.includes("盲区：")));
+  for (const line of rendered) {
+    assert.ok(!line.includes("│"), `no vertical border in rendered line: ${line}`);
+  }
+});
+
+test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, and guards stale in-flight results", async () => {
+  const { default: cueExtension } = await loadCue();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cue-ext-test-"));
+  const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
+
+  try {
+    const handlers = new Map();
+    const commands = new Map();
+    const appendedEntries = [];
+    const entryRenderers = new Map();
+    const pi = {
+      on: (name, fn) => handlers.set(name, fn),
+      registerCommand: (name, def) => commands.set(name, def),
+      registerEntryRenderer: (type, fn) => entryRenderers.set(type, fn),
+      appendEntry: (customType, data) => appendedEntries.push({ customType, data }),
+    };
+    cueExtension(pi);
+    assert.ok(commands.has("cue"));
+    assert.ok(entryRenderers.has("cue-nudge"), "entry renderer registered for persistent zero-pollution chat cards");
+
+    const notices = [];
+    const widgets = [];
+    let leafId = "leaf-1";
+    let idle = true;
+    const branch = [
+      { type: "message", id: "m1", message: { role: "user", content: "把部署脚本改一下", timestamp: 1 } },
+      {
+        type: "message",
+        id: "leaf-1",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "t1", name: "replace", arguments: { path: "setup.sh" } },
+            { type: "text", text: "已经改好了 setup.sh 并跑通验证。" },
+          ],
+          stopReason: "stop",
+          timestamp: 2,
+        },
+      },
+    ];
+
+    // 1. Missing model -> auto-disables cue + warns user
+    const missingCtx = {
+      cwd: root,
+      hasUI: true,
+      isIdle: () => true,
+      hasPendingMessages: () => false,
+      modelRegistry: { getAvailable: () => [], streamSimple: () => { throw new Error("must not be called"); } },
+      sessionManager: { getBranch: () => branch, getLeafId: () => leafId },
+      ui: { notify: (msg, level) => notices.push({ msg, level }), setWidget: (id, comp) => widgets.push({ id, comp }) },
+    };
+    handlers.get("session_start")({}, missingCtx);
+    assert.ok(notices.some((n) => n.level === "warning" && n.msg.includes("cue 已关闭")));
+
+    // 2. Available kimi-k3.1-pro -> fires on agent_settled and renders widget
+    const kimi = { provider: "openrouter", id: "moonshotai/kimi-k3.1-pro", reasoning: true };
+    let resolveDeferred;
+    const calls = [];
+    const liveCtx = {
+      cwd: root,
+      hasUI: true,
+      isIdle: () => idle,
+      hasPendingMessages: () => false,
+      modelRegistry: {
+        getAvailable: () => [kimi],
+        streamSimple: (model, context, options) => {
+          calls.push({ model, context, options });
+          return {
+            result: () =>
+              new Promise((resolve) => {
+                resolveDeferred = resolve;
+              }),
+          };
+        },
+      },
+      sessionManager: { getBranch: () => branch, getLeafId: () => leafId },
+      ui: { notify: (msg, level) => notices.push({ msg, level }), setWidget: (id, comp) => widgets.push({ id, comp }) },
+    };
+
+    handlers.get("session_start")({}, liveCtx);
+    widgets.length = 0;
+    handlers.get("agent_settled")({ aborted: false }, liveCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.reasoning, "high");
+
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "? 这个改动能防止下次更新失效吗？\n+ 盲区：未测多机并发。" }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(appendedEntries.length, 1, "cue appended as custom entry after settled");
+    assert.equal(appendedEntries[0].customType, "cue-nudge");
+    const renderedComp = entryRenderers.get("cue-nudge")({ data: appendedEntries[0].data }, {}, { fg: (_c, t) => t, bold: (t) => t });
+    assert.ok(renderedComp && renderedComp.render(60).some((l) => l.includes("追问：")));
+
+    // 3. Stale guard: user submits input while cue request is still in-flight -> result dropped
+    appendedEntries.length = 0;
+    handlers.get("agent_settled")({ aborted: false }, liveCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 2);
+    handlers.get("input")({}, liveCtx);
+    assert.equal(calls[1].options.signal.aborted, true, "in-flight cue request aborted on user input");
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "追问：过期提示" }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(appendedEntries.length, 0, "stale cue result never appended");
+
+    // 4. Long tool-heavy turn (> maxRecentMessages=16 messages) still fires and retains the user ask
+    const longBranch = [
+      { type: "message", id: "u0", message: { role: "user", content: "重构整个部署流水线", timestamp: 1 } },
+      ...Array.from({ length: 10 }, (_, i) => [
+        { type: "message", id: `a${i}`, message: { role: "assistant", content: [{ type: "toolCall", id: `tc${i}`, name: "read", arguments: { path: `f${i}.ts` } }], stopReason: "toolUse", timestamp: 2 + i * 2 } },
+        { type: "message", id: `r${i}`, message: { role: "toolResult", toolCallId: `tc${i}`, toolName: "read", content: [{ type: "text", text: `ok ${i}` }], isError: false, timestamp: 3 + i * 2 } },
+      ]).flat(),
+      { type: "message", id: "afinal", message: { role: "assistant", content: [{ type: "text", text: "重构已完成。" }], stopReason: "stop", timestamp: 100 } },
+    ];
+    const longCtx = { ...liveCtx, sessionManager: { getBranch: () => longBranch, getLeafId: () => "afinal" } };
+    handlers.get("agent_settled")({ aborted: false }, longCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 3, "long tool-heavy turn (>16 messages) must still trigger cue");
+    assert.ok(JSON.stringify(calls[2].context).includes("重构整个部署流水线"), "original user prompt retained in transcript");
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "SILENT" }] });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 5. /cue effort & /cue model persist config and update bottom status bar
+    const statuses = [];
+    const statusCtx = {
+      ...liveCtx,
+      ui: { ...liveCtx.ui, setStatus: (id, text) => statuses.push({ id, text }) },
+    };
+    await commands.get("cue").handler("effort medium", statusCtx);
+    assert.equal(statuses.at(-1)?.id, "cue");
+    assert.equal(statuses.at(-1)?.text, "cue: kimi-k3.1-pro:medium ON");
+    const savedCfg = JSON.parse(fs.readFileSync(path.join(root, "cue/config.json"), "utf8"));
+    assert.equal(savedCfg.model, "openrouter/moonshotai/kimi-k3.1-pro:medium");
+
+    // 6. Background `type: "custom"` entries appended while cue is in-flight must NOT falsely drop the cue card
+    const branchWithCustom = [...branch];
+    const customLeafCtx = {
+      ...liveCtx,
+      sessionManager: {
+        getBranch: () => branchWithCustom,
+        getLeafId: () => branchWithCustom.at(-1)?.id ?? null,
+      },
+    };
+    appendedEntries.length = 0;
+    handlers.get("agent_settled")({ aborted: false }, customLeafCtx);
+    await new Promise((r) => setImmediate(r));
+    // Simulate pi-ambient-compact / pi-devin writing a custom state entry while cue is thinking
+    branchWithCustom.push({ type: "custom", id: "custom-state-1", customType: "sol-pi-online-context-state-v1", data: {} });
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "追问：这个边界验证了吗？" }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(appendedEntries.length, 1, "custom metadata entry must not falsely invalidate cue");
+  } finally {
+    if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
