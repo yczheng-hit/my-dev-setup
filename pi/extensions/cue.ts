@@ -358,12 +358,9 @@ export function parseCueOutput(raw: string): string[] | null {
   return lines.slice(0, 2);
 }
 
-const CUE_MAX_WIDTH = 76;
-
 /**
- * Compact sticky-note rendering (capped at 76 cols for comfortable reading on ultrawide
- * terminals), top and bottom horizontal rules ONLY — zero left/right vertical borders so
- * macOS terminal drag-selection copies pure text without box-drawing characters.
+ * Full-width rendering with top and bottom horizontal rules ONLY — zero left/right
+ * vertical borders so macOS terminal drag-selection copies pure text cleanly.
  */
 export function renderCueLines(
   cueLines: readonly string[],
@@ -371,7 +368,7 @@ export function renderCueLines(
   theme: { fg: (color: any, text: string) => string; bold: (text: string) => string },
 ): string[] {
   if (width <= 0 || cueLines.length === 0) return [];
-  const boxWidth = Math.min(width, CUE_MAX_WIDTH);
+  const boxWidth = width;
   const label = "── cue ";
   const top =
     visibleWidth(label) >= boxWidth

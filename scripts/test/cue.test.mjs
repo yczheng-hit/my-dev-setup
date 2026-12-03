@@ -85,8 +85,8 @@ test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly bo
   const plainTheme = { fg: (_c, t) => t, bold: (t) => t };
   const rendered = renderCueLines(["⚡ 这里其实做重了。", "→ 能不能直接砍掉复杂配置？"], 200, plainTheme);
   assert.ok(rendered[0].startsWith("── cue ─"));
-  assert.equal(rendered[0].length, 76, "ultrawide terminal capped at comfortable 76-col sticky-note width");
-  assert.equal(rendered.at(-1).length, 76);
+  assert.equal(rendered[0].length, 200, "uses full terminal width");
+  assert.equal(rendered.at(-1).length, 200);
   assert.ok(rendered.includes(""), "blank breathing line between insight and question");
   assert.ok(rendered.some((l) => l.includes("⚡ ")));
   assert.ok(rendered.some((l) => l.includes("→ ")));
