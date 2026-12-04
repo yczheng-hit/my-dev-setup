@@ -246,6 +246,32 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "追问：这个边界验证了吗？" }] });
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(appendedEntries.length, 1, "custom metadata entry must not falsely invalidate cue");
+
+    // 7. Manual `/cue now` explicitly overrides SILENT rule even right after an auto-SILENT or short/routine turn
+    appendedEntries.length = 0;
+    const shortBranch = [
+      { type: "message", id: "su1", message: { role: "user", content: "好的", timestamp: 1 } },
+      { type: "message", id: "sa1", message: { role: "assistant", content: [{ type: "text", text: "收到，已同步完成。" }], stopReason: "stop", timestamp: 2 } },
+    ];
+    const shortCtx = {
+      ...liveCtx,
+      sessionManager: { getBranch: () => shortBranch, getLeafId: () => "sa1" },
+    };
+    const callsBeforeShortAuto = calls.length;
+    handlers.get("agent_settled")({ aborted: false }, shortCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, callsBeforeShortAuto, "auto cue skips routine/short turn");
+
+    await commands.get("cue").handler("now 看看后续风险", shortCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, callsBeforeShortAuto + 1, "/cue now always triggers even on routine/short turn");
+    const manualCall = calls.at(-1);
+    assert.ok(manualCall.context.systemPrompt.includes("禁用 `SILENT`"), "/cue now overrides SILENT rule in system prompt");
+    const manualUserText = manualCall.context.messages[0].content[0].text;
+    assert.ok(manualUserText.includes("禁止输出 `SILENT`") && manualUserText.includes("看看后续风险"), "/cue now passes force directive and optional focus");
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "⚡ 当前已稳妥同步，接下来优先把本地改动归档提交。\n→ 要不要顺手更新 maintenance.json 里的 pin？" }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(appendedEntries.length, 1, "/cue now renders the returned cue card");
   } finally {
     if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = savedAgentDir;

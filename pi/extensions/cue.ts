@@ -119,7 +119,11 @@ export function saveUserCueConfig(patch: Partial<CueConfig>, agentDir = getAgent
   return file;
 }
 
-export function loadCueSystemPrompt(cwd: string, agentDir = getAgentDir()): string {
+export function loadCueSystemPrompt(
+  cwd: string,
+  agentDir = getAgentDir(),
+  options: { force?: boolean } = {},
+): string {
   const core =
     readTrimmed(path.join(cwd, ".pi", "cue", "core.md")) ??
     readTrimmed(path.join(agentDir, "cue", "core.md")) ??
@@ -128,7 +132,32 @@ export function loadCueSystemPrompt(cwd: string, agentDir = getAgentDir()): stri
     readTrimmed(path.join(cwd, ".pi", "cue", "prompts", "cue.md")) ??
     readTrimmed(path.join(agentDir, "cue", "prompts", "cue.md")) ??
     FALLBACK_CUE_PROMPT;
-  return `${core}\n\n${prompt}`;
+  const base = `${core}\n\n${prompt}`;
+  if (!options.force) return base;
+  return [
+    base,
+    "### 手动触发覆盖规则（本次生效）",
+    "本次是用户主动运行 `/cue now` 明确请求一条提示：**禁用 `SILENT` 沉默规则，禁止输出 `SILENT`，必须给出 1 条当前最有价值的 `⚡ ` / `→ ` 提示**。",
+    "同样严禁硬找茬或 QA 抠字眼：若存在更简解法、隐含前提、边界风险或关键决策分岔优先点破；若当前进展本身已很稳妥，就直说已稳妥/闭环，并给 1 个最值得顺手推进或确认的下一步。",
+  ].join("\n\n");
+}
+
+export function buildCueUserMessage(
+  transcript: string,
+  options: { force?: boolean; focus?: string } = {},
+): string {
+  if (!options.force) {
+    return `以下是主会话最近几轮记录：\n\n${transcript}`;
+  }
+  const focus = options.focus?.trim();
+  const header = [
+    "【用户主动执行 `/cue now`：禁止输出 `SILENT`，必须返回 1 条 2 行格式的有用提示（`⚡ ` / `→ `）】",
+    ...(focus ? [`本次重点关注：${focus}`] : []),
+    "",
+    "以下是主会话最近几轮记录：",
+    "",
+  ];
+  return `${header.join("\n")}${transcript}`;
 }
 
 export function splitModelSelectorEffort(selector: string): { base: string; effort?: CueEffort } {
@@ -513,7 +542,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
     return true;
   }
 
-  function scheduleCue(ctx: ExtensionContext, force = false): void {
+  function scheduleCue(ctx: ExtensionContext, force = false, focus = ""): void {
     if (!enabled || !activeModel || !ctx.hasUI) return;
     if (!force && (!ctx.isIdle() || ctx.hasPendingMessages())) return;
 
@@ -521,12 +550,15 @@ export default function cueExtension(pi: ExtensionAPI): void {
     const summary = summarizeRecentBranch(initialBranch, config.maxRecentMessages);
     if (!summary.transcript) {
       lastOutcome = "skipped (empty transcript)";
+      if (force) ctx.ui.notify("cue：当前会话暂无可分析的记录。", "info");
       return;
     }
     if (!force && !shouldRunCueForTurn({ ...summary, minReplyChars: config.minReplyChars })) {
       lastOutcome = "skipped (routine/short turn)";
       return;
     }
+
+    if (force) ctx.ui.notify("cue 正在后台生成提示…", "info");
 
     const myGen = ++generation;
     inFlightAbort?.abort();
@@ -538,7 +570,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
     const capturedMessageId = lastMessageEntryId(initialBranch);
     const targetModel = activeModel;
     const thinkingLevel = activeThinking;
-    const systemPrompt = loadCueSystemPrompt(ctx.cwd);
+    const systemPrompt = loadCueSystemPrompt(ctx.cwd, undefined, { force });
 
     const run = async () => {
       if (myGen !== generation || controller.signal.aborted) return;
@@ -548,7 +580,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
       try {
         const userMessage: Message = {
           role: "user",
-          content: [{ type: "text", text: `以下是主会话最近几轮记录：\n\n${summary.transcript}` }],
+          content: [{ type: "text", text: buildCueUserMessage(summary.transcript, { force, focus }) }],
           timestamp: Date.now(),
         };
         const stream = ctx.modelRegistry.streamSimple(
@@ -568,7 +600,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
           lastOutcome = `stale (cancelled after ${elapsed}s)`;
           return;
         }
-        if (!ctx.isIdle() || lastMessageEntryId(ctx.sessionManager.getBranch()) !== capturedMessageId) {
+        if ((!force && !ctx.isIdle()) || lastMessageEntryId(ctx.sessionManager.getBranch()) !== capturedMessageId) {
           lastOutcome = `stale (conversation advanced after ${elapsed}s)`;
           return;
         }
@@ -769,8 +801,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
           const ok = configureForContext(ctx, { notifyOnMissing: true, forceEnable: true });
           if (!ok) return;
         }
-        ctx.ui.notify("cue 正在后台生成提示…", "info");
-        scheduleCue(ctx, true);
+        scheduleCue(ctx, true, rest);
         return;
       }
       ctx.ui.notify("用法：/cue [on|off|now|model|effort|clear|status]", "warning");
