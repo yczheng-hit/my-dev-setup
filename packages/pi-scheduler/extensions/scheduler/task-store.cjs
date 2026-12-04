@@ -1,6 +1,6 @@
 "use strict";
 
-const { mkdir, readFile, rename, rm, writeFile } = require("node:fs/promises");
+const { mkdir, readFile, rename, rm, stat, writeFile } = require("node:fs/promises");
 const { dirname } = require("node:path");
 const { randomUUID } = require("node:crypto");
 const lockfile = require("proper-lockfile");
@@ -8,17 +8,40 @@ const lockfile = require("proper-lockfile");
 function createTaskStore(options) {
 	const stateFile = options.stateFile;
 	const sanitize = options.sanitize ?? ((tasks) => tasks);
+	const prune = options.prune;
+	let cachedStat = null;
+	let cachedSnapshot = null;
 
-	async function readUnlocked() {
+	function statMatches(a, b) {
+		return Boolean(a && b && a.mtimeMs === b.mtimeMs && a.size === b.size && a.ino === b.ino && a.ctimeMs === b.ctimeMs);
+	}
+
+	async function readUnlocked(useCache = false) {
 		try {
+			let info = null;
+			if (useCache) {
+				info = await stat(stateFile);
+				if (cachedSnapshot && statMatches(cachedStat, info)) {
+					return cachedSnapshot;
+				}
+			}
 			const raw = await readFile(stateFile, "utf8");
 			const parsed = JSON.parse(raw);
-			return {
+			const snapshot = {
 				tasks: sanitize(parsed.tasks ?? parsed),
 				revision: Number.isSafeInteger(parsed.revision) && parsed.revision >= 0 ? parsed.revision : 0,
 			};
+			if (useCache) {
+				cachedStat = info ?? (await stat(stateFile).catch(() => null));
+				cachedSnapshot = snapshot;
+			}
+			return snapshot;
 		} catch (error) {
-			if (error?.code === "ENOENT") return { tasks: [], revision: 0 };
+			if (error?.code === "ENOENT") {
+				cachedStat = null;
+				cachedSnapshot = null;
+				return { tasks: [], revision: 0 };
+			}
 			throw error;
 		}
 	}
@@ -32,6 +55,8 @@ function createTaskStore(options) {
 			await writeFile(tmp, payload, "utf8");
 			assertLock();
 			await rename(tmp, stateFile);
+			cachedStat = null;
+			cachedSnapshot = null;
 			assertLock();
 		} catch (error) {
 			// Best-effort cleanup must not hide the transaction's original failure.
@@ -52,7 +77,7 @@ function createTaskStore(options) {
 	}
 
 	async function read() {
-		return readUnlocked();
+		return readUnlocked(true);
 	}
 
 	async function transact(mutator) {
@@ -67,10 +92,11 @@ function createTaskStore(options) {
 		};
 		try {
 			assertLock();
-			const snapshot = await readUnlocked();
+			const snapshot = await readUnlocked(false);
 			assertLock();
 			const result = await mutator(snapshot.tasks);
 			assertLock();
+			if (typeof prune === "function") prune(snapshot.tasks);
 			const revision = snapshot.revision + 1;
 			await writeUnlocked(snapshot.tasks, revision, assertLock);
 			return { tasks: snapshot.tasks, revision, result };

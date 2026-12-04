@@ -150,7 +150,33 @@ export default function schedulerExtension(pi: ExtensionAPI) {
 	let rescheduleAfterRefresh = false;
 	const firing = new Set<string>();
 	const abandonedAttempts = new Set<string>();
-	const store = createTaskStore({ stateFile: STATE_FILE, sanitize: core.sanitizeTasks });
+	const store = createTaskStore({ stateFile: STATE_FILE, sanitize: core.sanitizeTasks, prune: core.pruneTerminalTasks });
+	let lastRenderedStatus: string | undefined;
+	let hasRenderedStatus = false;
+	let lastRenderedWidget: string | undefined;
+	let hasRenderedWidget = false;
+	let sessionHasActiveTasks = false;
+
+	function resetUiCache(): void {
+		hasRenderedStatus = false;
+		lastRenderedStatus = undefined;
+		hasRenderedWidget = false;
+		lastRenderedWidget = undefined;
+	}
+
+	function recomputeSessionActivity(ctx = activeCtx): void {
+		if (!ctx) {
+			sessionHasActiveTasks = false;
+			return;
+		}
+		const visible = visibleTasks(ctx);
+		sessionHasActiveTasks = visible.some(
+			(task) =>
+				(task.enabled !== false && task.status === "pending") ||
+				Boolean(task.pendingWake) ||
+				Boolean(task.readinessNotice),
+		);
+	}
 
 	const foreground = createForegroundGate();
 	let foregroundTimer: NodeJS.Timeout | undefined;
@@ -340,6 +366,7 @@ export default function schedulerExtension(pi: ExtensionAPI) {
 		if (transaction.revision >= stateRevision) {
 			tasks = transaction.tasks;
 			stateRevision = transaction.revision;
+			recomputeSessionActivity();
 		}
 		return transaction.result;
 	}
@@ -393,37 +420,43 @@ export default function schedulerExtension(pi: ExtensionAPI) {
 
 	function updateWidget(ctx = activeCtx): void {
 		if (!ctx?.hasUI) return;
-		if (!widgetEnabled) {
-			ctx.ui.setWidget("scheduler", undefined);
-			return;
+		let lines: string[] | undefined;
+		if (widgetEnabled) {
+			const visible = visibleTasks(ctx);
+			const upcoming = [...visible.filter(task => task.resultMode === "readiness" && task.pendingWake), ...core.pendingTasks(visible)]
+				.filter((task, index, all) => all.findIndex(item => item.id === task.id) === index).slice(0, 3);
+			if (upcoming.length > 0) {
+				// local patch: one compact Chinese line per task, local wall-clock time.
+				lines = [];
+				for (const task of upcoming) {
+					const when = task.enabled === false ? (task.lastReadiness?.state === "error" ? "已暂停 · 待报告" : "等待已结束 · 待报告") : task.nextRun ? `${core.formatRelativeZh(task.nextRun)}（${core.formatClock(task.nextRun)}）` : "无下次运行";
+					const runs = task.runCount ? ` · 已运行 ${task.runCount} 次` : "";
+					const labels: Record<string, string> = { pending: "尚未就绪", ready: "条件满足", error: "检查器失败", ended: "等待结束" };
+					const last = task.lastReadiness ? ` · ${labels[task.lastReadiness.state] ?? task.lastReadiness.state} · 最近 ${core.formatClock(task.lastReadiness.checkedAt)}` : task.lastStatus === "error" ? " · 上次失败" : "";
+					lines.push(`⏰ ${taskLabel(task)} · ${ACTION_LABELS[task.action] ?? task.action} · ${when}${runs}${last}`);
+				}
+			}
 		}
-
-		const visible = visibleTasks(ctx);
-		const upcoming = [...visible.filter(task => task.resultMode === "readiness" && task.pendingWake), ...core.pendingTasks(visible)]
-			.filter((task, index, all) => all.findIndex(item => item.id === task.id) === index).slice(0, 3);
-		if (upcoming.length === 0) {
-			ctx.ui.setWidget("scheduler", undefined);
-			return;
-		}
-
-		// local patch: one compact Chinese line per task, local wall-clock time.
-		const lines: string[] = [];
-		for (const task of upcoming) {
-			const when = task.enabled === false ? (task.lastReadiness?.state === "error" ? "已暂停 · 待报告" : "等待已结束 · 待报告") : task.nextRun ? `${core.formatRelativeZh(task.nextRun)}（${core.formatClock(task.nextRun)}）` : "无下次运行";
-			const runs = task.runCount ? ` · 已运行 ${task.runCount} 次` : "";
-			const labels: Record<string, string> = { pending: "尚未就绪", ready: "条件满足", error: "检查器失败", ended: "等待结束" };
-			const last = task.lastReadiness ? ` · ${labels[task.lastReadiness.state] ?? task.lastReadiness.state} · 最近 ${core.formatClock(task.lastReadiness.checkedAt)}` : task.lastStatus === "error" ? " · 上次失败" : "";
-			lines.push(`⏰ ${taskLabel(task)} · ${ACTION_LABELS[task.action] ?? task.action} · ${when}${runs}${last}`);
-		}
-		ctx.ui.setWidget("scheduler", lines, { placement: "belowEditor" });
+		const nextWidgetKey = lines ? lines.join("\n") : undefined;
+		if (hasRenderedWidget && nextWidgetKey === lastRenderedWidget) return;
+		hasRenderedWidget = true;
+		lastRenderedWidget = nextWidgetKey;
+		if (lines) ctx.ui.setWidget("scheduler", lines, { placement: "belowEditor" });
+		else ctx.ui.setWidget("scheduler", undefined);
 	}
 
 	function updateStatus(ctx = activeCtx): void {
 		if (!ctx?.hasUI) return;
-		const count = core.pendingTasks(visibleTasks(ctx)).length;
-		const pending = visibleTasks(ctx).filter(task => task.pendingWake).length;
-		const reason = foreground.reason(ctx);
-		ctx.ui.setStatus("scheduler", count || pending ? `⏰ ${count} 个任务${pending ? ` · ${pending} 待交付` : ""}${reason ? ` · ${reason}` : ""}` : undefined);
+		const visible = visibleTasks(ctx);
+		const count = core.pendingTasks(visible).length;
+		const pending = visible.filter(task => task.pendingWake).length;
+		const reason = count || pending ? foreground.reason(ctx) : undefined;
+		const nextStatus = count || pending ? `⏰ ${count} 个任务${pending ? ` · ${pending} 待交付` : ""}${reason ? ` · ${reason}` : ""}` : undefined;
+		if (!hasRenderedStatus || nextStatus !== lastRenderedStatus) {
+			hasRenderedStatus = true;
+			lastRenderedStatus = nextStatus;
+			ctx.ui.setStatus("scheduler", nextStatus);
+		}
 		updateWidget(ctx);
 	}
 
@@ -505,6 +538,7 @@ export default function schedulerExtension(pi: ExtensionAPI) {
 			install: (nextTasks: ScheduledTask[], revision: number) => {
 				tasks = nextTasks;
 				stateRevision = revision;
+				recomputeSessionActivity(ctx);
 			},
 			reconcile: () => rescheduleAll(generation),
 		});
@@ -891,12 +925,19 @@ export default function schedulerExtension(pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		activeCtx = ctx;
+		resetUiCache();
+		recomputeSessionActivity(ctx);
 		foreground.reset();
 		wakeReceipts.clear();
 		unsubscribeInput?.(); unsubscribeInput = ctx.hasUI ? ctx.ui.onTerminalInput?.(() => { foreground.touch(); }) : undefined;
 		if (foregroundTimer) clearInterval(foregroundTimer);
 		if (ctx.hasUI) {
-			foregroundTimer = setInterval(() => runInBackground(() => flushWakes(ctx), ctx, sessionGeneration, "Scheduler delivery failed"), 250);
+			foregroundTimer = setInterval(() => {
+				if (!sessionHasActiveTasks && hasRenderedStatus && lastRenderedStatus === undefined && hasRenderedWidget && lastRenderedWidget === undefined) {
+					return;
+				}
+				runInBackground(() => flushWakes(ctx), ctx, sessionGeneration, "Scheduler delivery failed");
+			}, 250);
 			foregroundTimer.unref?.();
 		}
 		const generation = ++sessionGeneration;
@@ -933,6 +974,8 @@ export default function schedulerExtension(pi: ExtensionAPI) {
 			ctx.ui.setStatus("scheduler", undefined);
 			ctx.ui.setWidget("scheduler", undefined);
 		}
+		resetUiCache();
+		sessionHasActiveTasks = false;
 		activeCtx = undefined;
 	});
 

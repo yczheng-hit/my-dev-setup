@@ -35,6 +35,7 @@ const WEEK = 7 * DAY;
 const DEFAULT_CATCHUP_WINDOW_HOURS = 24;
 const DEFAULT_CATCHUP_MAX_FIRE = 5;
 const DEFAULT_HISTORY_LIMIT = 10;
+const DEFAULT_MAX_RETAINED_TERMINAL_TASKS = 50;
 
 function normalizeRunHistory(value) {
 	if (!Array.isArray(value)) return undefined;
@@ -456,6 +457,36 @@ function taskSummary(task) {
 
 function isTerminal(task) {
 	return task.status === "fired" || task.status === "cancelled" || task.status === "failed" || task.status === "expired";
+}
+
+function taskRecencyMs(task) {
+	for (const key of ["completedAt", "cancelledAt", "expiredAt", "lastRun", "updatedAt", "createdAt"]) {
+		const ts = Date.parse(task?.[key]);
+		if (Number.isFinite(ts)) return ts;
+	}
+	return 0;
+}
+
+function pruneTerminalTasks(tasks, options = {}) {
+	if (!Array.isArray(tasks) || tasks.length === 0) return 0;
+	const maxTerminal = Number.isSafeInteger(options.maxTerminal) && options.maxTerminal >= 0
+		? options.maxTerminal
+		: DEFAULT_MAX_RETAINED_TERMINAL_TASKS;
+	const terminal = [];
+	for (let i = 0; i < tasks.length; i += 1) {
+		const task = tasks[i];
+		if (!task || !isTerminal(task) || task.enabled === true || task.pendingWake || task.readinessNotice) continue;
+		terminal.push({ index: i, recency: taskRecencyMs(task) });
+	}
+	if (terminal.length <= maxTerminal) return 0;
+	terminal.sort((a, b) => (b.recency - a.recency) || (b.index - a.index));
+	const drop = new Set(terminal.slice(maxTerminal).map((item) => item.index));
+	let write = 0;
+	for (let read = 0; read < tasks.length; read += 1) {
+		if (!drop.has(read)) tasks[write++] = tasks[read];
+	}
+	tasks.length = write;
+	return drop.size;
 }
 
 function normalizeTask(task, nowValue = new Date()) {
@@ -1241,6 +1272,8 @@ module.exports = {
 	createScheduledTask,
 	normalizeTask,
 	sanitizeTasks,
+	DEFAULT_MAX_RETAINED_TERMINAL_TASKS,
+	pruneTerminalTasks,
 	taskMatchesScope,
 	pendingTasks,
 	canClaimTask,
