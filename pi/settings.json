@@ -8,6 +8,9 @@
     "local/opus",
     "local/sonnet",
     "local/haiku",
+    "nvidia-inference/openai/openai/eccn-gpt-6.2-astra",
+    "nvidia-inference/openai/openai/eccn-gpt-6.2-sol",
+    "nvidia-inference/openai/openai/eccn-gpt-6-luna",
     "nvidia-inference/openai/openai/eccn-gpt-6-astra",
     "nvidia-inference/openai/openai/eccn-gpt-6-sol",
     "nvidia-inference/openai/openai/eccn-gpt-6.1-sol",
@@ -17,6 +20,10 @@
     "nvidia-inference/nvidia/zai-org/eccn-glm-5.3",
     "nvidia-inference/nvidia/nvidia/eccn-nemotron-3-ultra",
     "nvidia-inference/gcp/google/eccn-gemini-4-argon",
+    "nvidia-inference/gcp/google/eccn-gemini-4-carbon",
+    "nvidia-inference/gcp/google/eccn-gemini-4-neon",
+    "nvidia-inference/nvidia/moonshotai/eccn-kimi-k3.1-pro",
+    "nvidia-inference/nvidia/minimaxai/eccn-minimax-m3",
     "nvidia-inference/xai/xai/eccn-grok-4.7"
   ],
   "packages": [
@@ -44,7 +51,8 @@
     "repo:packages/pi-hud-footer",
     "repo:packages/pi-subagent-hud",
     "git:github.com/panbergco/pi-cc-steer",
-    "git:github.com/yczheng-hit/pi-ambient-compact"
+    "git:github.com/yczheng-hit/pi-ambient-compact",
+    "git:github.com/yczheng-hit/pi-project-env"
   ],
   "treeFilterMode": "user-only",
   "hideThinkingBlock": true,
