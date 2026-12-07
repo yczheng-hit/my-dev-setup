@@ -12,7 +12,8 @@
   },
   "toolCheckouts": {
     "pi-btw-split": { "commit": "a408badfe7e6a07f317c8513511f9e6d94d52796", "policy": "repository-only" },
-    "herdr-monitor": { "commit": "285210694a51e5982e2426fe1f394a8c2f32af7f", "policy": "repository-only" }
+    "herdr-monitor": { "commit": "285210694a51e5982e2426fe1f394a8c2f32af7f", "policy": "repository-only" },
+    "basic-memory": { "commit": "3c1dfaf3b6e1e1287f7b6daa221d51dd74c99d37", "policy": "repository-only" }
   },
   "repositoryPackages": {
     "packages/picc-permission-modes": { "kind": "patched", "upstream": "@ladbabynpm/picc-permission-modes", "policy": "repository-only" },
@@ -27,6 +28,7 @@
     "packages/pi-unread-navigation": { "kind": "owned", "policy": "repository-only" },
     "packages/pi-subagent-hud": { "kind": "adapter", "policy": "repository-only", "against": "npm:pi-subagents" },
     "packages/pi-subagents-herdr-labels": { "kind": "adapter", "policy": "repository-only", "against": "npm:pi-subagents" },
-    "tools/pi-btw-split": { "kind": "owned-checkout", "policy": "owner-repository-only" }
+    "tools/pi-btw-split": { "kind": "owned-checkout", "policy": "owner-repository-only" },
+    "tools/basic-memory/integrations/pi": { "kind": "owned-checkout", "policy": "owner-repository-only" }
   }
 }

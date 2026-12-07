@@ -52,7 +52,8 @@
     "repo:packages/pi-subagent-hud",
     "git:github.com/panbergco/pi-cc-steer",
     "git:github.com/yczheng-hit/pi-ambient-compact",
-    "git:github.com/yczheng-hit/pi-project-env"
+    "git:github.com/yczheng-hit/pi-project-env",
+    "repo:tools/basic-memory/integrations/pi"
   ],
   "treeFilterMode": "user-only",
   "hideThinkingBlock": true,

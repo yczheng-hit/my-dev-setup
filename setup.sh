@@ -287,6 +287,33 @@ else
   fi
 fi
 
+# ---------------------------------------------------------------- basic-memory
+# Local Python CLI (basic-memory / bm) installed via `uv tool` from tools/basic-memory;
+# reinstalled only when the checkout commit changes or the binary is missing.
+step "basic-memory"
+bm_dir="$REPO/tools/basic-memory"
+if [ ! -f "$bm_dir/pyproject.toml" ]; then
+  log "skipped    (not cloned yet)"
+elif ! have uv; then
+  warn "uv not found; basic-memory CLI not installed (install uv to enable bm / basic-memory)"
+else
+  bm_commit="$(git -C "$bm_dir" rev-parse HEAD)"
+  bm_stamp="$PI_DIR/state/my-dev-setup/basic-memory.commit"
+  if have basic-memory && have bm && [ "$(cat "$bm_stamp" 2>/dev/null)" = "$bm_commit" ]; then
+    log "unchanged  basic-memory (${bm_commit:0:7})"
+  elif [ "$DRY_RUN" = 1 ]; then
+    log "[dry-run] uv tool install --force --editable $bm_dir"
+  else
+    mkdir -p "$(dirname "$bm_stamp")"
+    if uv tool install --quiet --force --editable "$bm_dir"; then
+      echo "$bm_commit" > "$bm_stamp"
+      log "installed  basic-memory (${bm_commit:0:7})"
+    else
+      warn "uv tool install basic-memory failed; Pi extension still loads, retry manually"
+    fi
+  fi
+fi
+
 # ---------------------------------------------------------------- version floors
 # Unpatched npm plugins with a known-bad old version: warn, never auto-update.
 # pi-hashline-edit-pro < 6.5.0 can stall the pi main thread for minutes when a

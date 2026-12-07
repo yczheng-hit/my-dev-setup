@@ -1,0 +1,22 @@
+schema_version: 1
+project:
+  id: my-dev-setup-2c759b
+  name: my-dev-setup
+knowledge:
+  sources:
+    - type: repo_doc
+      path: README.md
+      description: 项目总览、主要功能与部署前注意事项
+    - type: repo_doc
+      path: docs/maintenance.md
+      description: 自动维护流程、安装渠道和异常处理
+    - type: repo_doc
+      path: docs/deployment-safety.md
+      description: 部署安全相关说明
+    - type: repo_doc
+      path: docs/pi-ux-roadmap.md
+      description: Pi UX 路线图
+memory:
+  mode: disabled
+  status: disabled
+  adapter: basic-memory
