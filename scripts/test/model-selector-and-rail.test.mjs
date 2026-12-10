@@ -150,4 +150,35 @@ test("turn-jump-rail collects turn anchors, highlights visible turns, and jumps 
 	assert.deepEqual(clickRes, { handled: true, render: true });
 	assert.deepEqual(jumped, [0]);
 	assert.equal(scrollTop, 2);
+
+	// Regression: when an earlier component shrinks (e.g. thinking/tool collapses after streaming),
+	// collectTurnAnchors must reflect its new height immediately instead of keeping stale cached heights.
+	const collapsibleReply = chat.children[1];
+	const extraTurn3User = new FakeUser(2);
+	const extraTurn3Reply = new FakeAssistant(6);
+	const extraTurn4User = new FakeUser(2);
+	const extraTurn4Reply = new FakeAssistant(6);
+	chat.addChild(extraTurn3User);
+	chat.addChild(extraTurn3Reply);
+	chat.addChild(extraTurn4User);
+	chat.addChild(extraTurn4Reply);
+
+	// Measure once while turn 0 reply is tall (50 lines), then collapse it to 2 lines
+	collapsibleReply.linesCount = 50;
+	const tallTurns = collectTurnAnchors([chat], 80);
+	assert.equal(tallTurns[4].end, 2 + 50 + 3 + 15 + 2 + 8 + 2 + 6 + 2 + 6);
+
+	collapsibleReply.linesCount = 2;
+	const collapsedTurns = collectTurnAnchors([chat], 80);
+	assert.equal(collapsedTurns[4].end, 2 + 2 + 3 + 15 + 2 + 8 + 2 + 6 + 2 + 6);
+
+	// At the bottom of the collapsed transcript, the LAST tick must be highlighted (not earlier ones)
+	const bottomRail = new TurnJumpRail(
+		() => ({ turns: collapsedTurns, scrollTop: collapsedTurns[4].end - 10, viewportHeight: 10, maxRows: 12 }),
+		() => {},
+	);
+	bottomRail.setTheme({ fg: (c, t) => `<${c}>${t}</${c}>`, bold: (t) => `<b>${t}</b>` });
+	const bottomRendered = bottomRail.render(2);
+	assert.equal(bottomRendered[0], "<dim>▬▬</dim>", "top tick must NOT be falsely highlighted at bottom");
+	assert.equal(bottomRendered.at(-1), "<b><accent>▬▬</accent></b>", "bottom tick MUST be highlighted at bottom");
 });

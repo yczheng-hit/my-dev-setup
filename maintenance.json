@@ -11,9 +11,9 @@
     "gitRef": "HEAD"
   },
   "toolCheckouts": {
-    "pi-btw-split": { "commit": "a408badfe7e6a07f317c8513511f9e6d94d52796", "policy": "repository-only" },
+    "pi-btw-split": { "commit": "58ce015a187f6c33bbec491d32ba1bba56e2818b", "policy": "repository-only" },
     "herdr-monitor": { "commit": "285210694a51e5982e2426fe1f394a8c2f32af7f", "policy": "repository-only" },
-    "basic-memory": { "commit": "3c1dfaf3b6e1e1287f7b6daa221d51dd74c99d37", "policy": "repository-only" }
+    "basic-memory": { "commit": "846dca8216095211c2baf838bdc4eff6517ef80e", "policy": "repository-only" }
   },
   "repositoryPackages": {
     "packages/picc-permission-modes": { "kind": "patched", "upstream": "@ladbabynpm/picc-permission-modes", "policy": "repository-only" },

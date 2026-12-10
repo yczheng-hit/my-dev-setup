@@ -28,6 +28,7 @@ interface ScrollViewLike {
 	scrollTop: number;
 	viewportHeight?: number;
 	contentHeight?: number;
+	isFollowingEnd?: boolean;
 	child?: unknown;
 	getContentWidth?(width: number): number;
 	scrollTo(scrollTop: number, options?: { disableFollow?: boolean }): void;
@@ -75,21 +76,15 @@ export function resolveRenderer(reference: AnyObject): AltScreen {
 	}
 }
 
-const measuredHeightCache = new WeakMap<object, { width: number; height: number }>();
-
-function measureLines(component: unknown, width: number, cacheable = false): number {
+// Pi 1.6+ components already cache their own render(width) output and invalidate it
+// on streaming updates, thinking collapse, or tool expansion (Ctrl+O). Never keep a
+// separate WeakMap height cache here — stale heights shift every subsequent turn off
+// the real scroll viewport so the bottom of the chat highlights earlier ticks.
+function measureLines(component: unknown, width: number): number {
 	if (!component || typeof component !== "object") return 0;
-	if (cacheable) {
-		const hit = measuredHeightCache.get(component);
-		if (hit && hit.width === width) return hit.height;
-	}
 	try {
 		const render = (component as { render?: (w: number) => string[] }).render;
-		const height = typeof render === "function" ? (render.call(component, width)?.length ?? 0) : 0;
-		if (cacheable && height > 0) {
-			measuredHeightCache.set(component, { width, height });
-		}
-		return height;
+		return typeof render === "function" ? (render.call(component, width)?.length ?? 0) : 0;
 	} catch {
 		return 0;
 	}
@@ -127,10 +122,8 @@ export function collectTurnAnchors(children: readonly unknown[], width: number):
 		const len = nodes.length;
 		for (let i = 0; i < len; i++) {
 			const child = nodes[i];
-			// All completed components before the last 2 tail items have immutable heights for a given width
-			const cacheable = len > 4 && i < len - 2;
 			if (isUserPromptComponent(child)) {
-				const height = measureLines(child, width, cacheable);
+				const height = measureLines(child, width);
 				if (height > 0) {
 					if (currentTurn) currentTurn.end = Math.max(currentTurn.end, offset);
 					currentTurn = {
@@ -142,7 +135,7 @@ export function collectTurnAnchors(children: readonly unknown[], width: number):
 				}
 				offset += height;
 			} else if (isAssistantReplyComponent(child)) {
-				const height = measureLines(child, width, cacheable);
+				const height = measureLines(child, width);
 				if (height > 0) {
 					if (!currentTurn) {
 						currentTurn = {
@@ -165,7 +158,7 @@ export function collectTurnAnchors(children: readonly unknown[], width: number):
 				if (nested !== undefined) {
 					offset = walk(nested, offset);
 				} else {
-					const height = measureLines(child, width, cacheable);
+					const height = measureLines(child, width);
 					if (currentTurn && height > 0) {
 						currentTurn.end = offset + height;
 					}
@@ -297,8 +290,10 @@ export default function turnJumpRail(pi: ExtensionAPI): void {
 	let cache: {
 		width: number;
 		contentHeight: number | undefined;
-		children: readonly unknown[] | undefined;
+		nodeCount: number;
+		lastNode: unknown;
 		turns: TurnAnchor[];
+		totalHeight: number;
 	} | null = null;
 
 	function primaryScrollView(): ScrollViewLike | undefined {
@@ -324,21 +319,43 @@ export default function turnJumpRail(pi: ExtensionAPI): void {
 		return Math.max(1, altScreen?.terminal?.rows ?? 24);
 	}
 
-	function getTurns(sv: ScrollViewLike, width: number): TurnAnchor[] {
+	function treeSignature(nodes: readonly unknown[]): { nodeCount: number; lastNode: unknown } {
+		let count = 0;
+		let lastNode: unknown;
+		const stack: Array<readonly unknown[]> = [nodes];
+		while (stack.length > 0) {
+			const list = stack.pop()!;
+			for (let i = 0; i < list.length; i++) {
+				const node = list[i];
+				count += 1;
+				lastNode = node;
+				const nested = plainContainerChildren(node);
+				if (nested !== undefined && nested.length > 0) {
+					stack.push(nested);
+				}
+			}
+		}
+		return { nodeCount: count, lastNode };
+	}
+
+	function getTurns(sv: ScrollViewLike, width: number): { turns: TurnAnchor[]; totalHeight: number } {
 		const contentHeight = sv.contentHeight;
 		const docChildren = (sv.child as { children?: unknown[] } | undefined)?.children;
 		const children = Array.isArray(docChildren) ? docChildren : undefined;
+		const sig = children ? treeSignature(children) : { nodeCount: 0, lastNode: undefined };
 		if (
 			cache &&
 			cache.width === width &&
 			cache.contentHeight === contentHeight &&
-			cache.children === children
+			cache.nodeCount === sig.nodeCount &&
+			cache.lastNode === sig.lastNode
 		) {
-			return cache.turns;
+			return { turns: cache.turns, totalHeight: cache.totalHeight };
 		}
 		const turns = children ? collectTurnAnchors(children, width) : [];
-		cache = { width, contentHeight, children, turns };
-		return turns;
+		const totalHeight = turns.length > 0 ? turns[turns.length - 1]!.end : 0;
+		cache = { width, contentHeight, nodeCount: sig.nodeCount, lastNode: sig.lastNode, turns, totalHeight };
+		return { turns, totalHeight };
 	}
 
 	const rail = new TurnJumpRail(
@@ -350,13 +367,17 @@ export default function turnJumpRail(pi: ExtensionAPI): void {
 			const cols = terminalCols();
 			const width =
 				typeof sv.getContentWidth === "function" ? sv.getContentWidth(cols) : cols;
-			const turns = getTurns(sv, Math.max(1, width));
+			const { turns, totalHeight } = getTurns(sv, Math.max(1, width));
 			const rows = terminalRows();
 			const viewportHeight = sv.viewportHeight ?? Math.max(1, rows - 6);
 			const maxRows = Math.max(4, Math.min(24, rows - 8));
+			const effectiveHeight = Math.max(totalHeight, sv.contentHeight ?? 0);
+			const scrollTop = sv.isFollowingEnd
+				? Math.max(0, effectiveHeight - viewportHeight)
+				: sv.scrollTop;
 			return {
 				turns,
-				scrollTop: sv.scrollTop,
+				scrollTop,
 				viewportHeight,
 				maxRows,
 			};
