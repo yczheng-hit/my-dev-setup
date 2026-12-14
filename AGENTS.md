@@ -31,6 +31,6 @@ Report installed versions, validation results and whether a new Pi start is need
 
 ### 项目规则（触发条件 + 文件路径）
 
-- 当前无专项规则文件，可在 `.pi/rules/<rule-name>.md` 中按需补充。
+- 当 修改 tools/pi-btw-split 子会话创建、Provider 绑定或排查与第三方原生 Provider（如 @buyong/pi-devin）的并发/状态冲突 时，阅读 `.pi/rules/pi-btw-native-provider-isolation.md`
 
 <!-- project-env:end -->

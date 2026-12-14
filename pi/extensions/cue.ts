@@ -55,16 +55,20 @@ const FALLBACK_CORE = [
   "- 便于扫读：短句为主，每条尽量不超过两行，避免多层嵌套和长段落。",
 ].join("\n");
 
+export const CUE_MAX_LINES = 6;
+export const MANUAL_NO_SUPPLEMENT_TEXT = "目前没有发现值得补充的点。";
+
 const FALLBACK_CUE_PROMPT = [
-  "你是坐在用户旁边的聪明搭档（对**用户**说话，不是对主 Agent 说话），像随手拍肩膀递一张便利贴一样提醒他。",
-  "以下情况一律只输出一个词 SILENT（70–80% 的轮次都应沉默）：",
-  "- 常规改代码、跑测试、闲聊、简单问答、或主 Agent 已把事办妥；",
-  "- 任何 QA 抠字眼、万金油套话（“单测不代表真机实测”“建议 /reload 验证”）、微观代码洁癖（“防漂移一致性测试”）。",
-  "只有遇到真正高杠杆的点才出声：方向做重了有更简解法、在治标不治本、有真会翻车的隐形代价、或反直觉但很值钱的视角。",
-  "防脑补纪律：你看的是带 `[…truncated]` 的摘要，看不全的地方严禁断言“漏写了/有 Bug”，只能用确认口吻追问。",
-  "每次只说 1 个最值钱的点，严格输出 2 行（每行 1 句完整大白话，约 25–65 字，严禁标题/代码块/工单标签）：",
-  "- 第 1 行以 `⚡ ` 开头：一句直球、带点反直觉的点破；",
-  "- 第 2 行以 `→ ` 开头：一句用户可直接复制发给主 Agent 的尖锐追问（不需追问可省略）。",
+  "你是用户的随身思考搭档（对**用户**说话，不是对主 Agent 说话），自然、克制、有帮助。",
+  "根据当前进展，每次只围绕 1 个最有价值的点给用户一条补充：",
+  "- 有明确问题时（通常 3–5 行）：说清具体问题、依据、影响和处理方向，不夸大；",
+  "- 进展正常、没发现明显问题时（通常 1–3 行）：给一个相关的小提醒、新角度或顺手可做的下一步；",
+  "- 当前目标已经完成时（通常 1–2 行）：帮助用户收口（如保存成果、交接或结束），不要不断制造新任务；",
+  "- 没有任何有价值的补充时（例如单纯查 API/概念、简单确认或已完整回答且无后续动作，不必硬补延伸知识）：直接只输出一个词 SILENT。",
+  "不要默认认为当前方案有问题，不要为了显得聪明而硬找漏洞、追求反直觉或提出尖锐质疑，不要重复主 Agent 已说清楚的内容。",
+  "防脑补：你看的是带 `[…truncated]` 的近期摘要，看不全的地方不要断言“漏写了/有 Bug”，明确标为待确认的可能性。",
+  "样式：严禁标题（#）/代码块/工单标签；不必套固定栏目；最多 6 个非空内容行；可按需使用 `⚡ `、`💡 `、`→ `，但不强制每条都带追问。",
+  "仅确有必要展开时才顺带建议 `/btw-next`（多个方向）、`/btw-grill`（深入推敲逻辑）或 `/btw-leader`（改善表达），不要每条提醒都附带命令。",
 ].join("\n");
 
 function getAgentDir(): string {
@@ -137,9 +141,10 @@ export function loadCueSystemPrompt(
   if (!options.force) return base;
   return [
     base,
-    "### 手动触发覆盖规则（本次生效）",
-    "本次是用户主动运行 `/cue now` 明确请求一条提示：**禁用 `SILENT` 沉默规则，禁止输出 `SILENT`，必须给出 1 条当前最有价值的 `⚡ ` / `→ ` 提示**。",
-    "同样严禁硬找茬或 QA 抠字眼：若存在更简解法、隐含前提、边界风险或关键决策分岔优先点破；若当前进展本身已很稳妥，就直说已稳妥/闭环，并给 1 个最值得顺手推进或确认的下一步。",
+    "### 手动触发说明（`/cue now`）",
+    "本次是用户主动执行 `/cue now`，希望你检查一下当前进展有没有值得补充的点。",
+    "- 如果有明确问题、有帮助的轻提醒、顺手可做的下一步，或适合收口的提示，正常输出（1–6 行）。",
+    "- 如果确实没有任何有价值的补充，**不要为了凑数编造问题或制造新任务**，请直接输出 `SILENT`（或只回复一句「目前没有发现值得补充的点。」）。",
   ].join("\n\n");
 }
 
@@ -152,7 +157,7 @@ export function buildCueUserMessage(
   }
   const focus = options.focus?.trim();
   const header = [
-    "【用户主动执行 `/cue now`：禁止输出 `SILENT`，必须返回 1 条 2 行格式的有用提示（`⚡ ` / `→ `）】",
+    "【用户主动执行 `/cue now`：请检查当前进展是否有值得补充的点；有则给出 1–6 行自然克制的补充或收口提醒，确实没有就直接输出 `SILENT` 或坦诚说明无补充，不要硬编】",
     ...(focus ? [`本次重点关注：${focus}`] : []),
     "",
     "以下是主会话最近几轮记录：",
@@ -374,18 +379,24 @@ export function shouldRunCueForTurn(input: {
   return input.lastAssistantText.length >= input.minReplyChars;
 }
 
-export function parseCueOutput(raw: string): string[] | null {
+export function parseCueOutput(raw: string, options: { maxLines?: number } = {}): string[] | null {
   const cleaned = raw
     .replace(/^```[\w-]*\n?/gm, "")
     .replace(/```$/gm, "")
     .trim();
   if (!cleaned || /^SILENT\b/i.test(cleaned)) return null;
+  const maxLines = Math.max(1, options.maxLines ?? CUE_MAX_LINES);
   const lines = cleaned
     .split("\n")
-    .map((line) => line.replace(/^[│┃|\s•*-]+(?=(?:⚡|💡|→|追问|盲区|机制|建议|\?|\+))/, "").replace(/^[│┃|]+\s*/, "").trim())
+    .map((line) =>
+      line
+        .replace(/^[│┃|\s•*-]+(?=(?:⚡|💡|→))/, "")
+        .replace(/^[│┃|]+\s*/, "")
+        .trim(),
+    )
     .filter((line) => line.length > 0 && !/^#{1,6}\s/.test(line) && !/^[-─━]+$/.test(line));
   if (lines.length === 0 || /^SILENT\b/i.test(lines[0])) return null;
-  return lines.slice(0, 2);
+  return lines.slice(0, maxLines);
 }
 
 /**
@@ -407,14 +418,18 @@ export function renderCueLines(
   const bottom = "─".repeat(boxWidth);
   const out: string[] = [theme.fg("dim", top)];
   cueLines.forEach((rawLine, index) => {
-    if (index > 0) out.push("");
+    const prevLine = index > 0 ? cueLines[index - 1] : "";
+    const addBreathingLine =
+      index > 0 &&
+      (cueLines.length <= 2 || (rawLine.startsWith("→ ") && !prevLine.startsWith("→ ")));
+    if (addBreathingLine) out.push("");
     let styled: string;
     if (rawLine.startsWith("⚡ ")) {
-      styled = `${theme.fg("warning", theme.bold("⚡"))} ${rawLine.slice(2)}`;
+      styled = `${theme.fg("warning", theme.bold("⚡"))} ${rawLine.slice("⚡ ".length)}`;
     } else if (rawLine.startsWith("💡 ")) {
-      styled = `${theme.fg("warning", theme.bold("💡"))} ${rawLine.slice(2)}`;
+      styled = `${theme.fg("warning", theme.bold("💡"))} ${rawLine.slice("💡 ".length)}`;
     } else if (rawLine.startsWith("→ ")) {
-      styled = `${theme.fg("accent", theme.bold("→"))} ${rawLine.slice(2)}`;
+      styled = `${theme.fg("accent", theme.bold("→"))} ${rawLine.slice("→ ".length)}`;
     } else {
       styled = rawLine;
     }
@@ -614,7 +629,15 @@ export default function cueExtension(pi: ExtensionAPI): void {
         const lines = parseCueOutput(text);
         if (!lines) {
           lastOutcome = `SILENT (${elapsed}s)`;
-          if (force) ctx.ui.notify("cue：本轮无明显盲区或需要追问的点。", "info");
+          if (force) {
+            pi.appendEntry(CUE_WIDGET_ID, {
+              lines: [MANUAL_NO_SUPPLEMENT_TEXT],
+              model: config.model,
+              effort: activeThinking ?? "off",
+              timestamp: Date.now(),
+            });
+            ctx.ui.notify(`cue：${MANUAL_NO_SUPPLEMENT_TEXT}`, "info");
+          }
           return;
         }
         lastOutcome = `shown ${lines.length} line(s) (${elapsed}s)`;

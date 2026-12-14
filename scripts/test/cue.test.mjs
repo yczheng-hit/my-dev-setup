@@ -78,19 +78,46 @@ test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly bo
   assert.equal(parseCueOutput("SILENT"), null);
   assert.equal(parseCueOutput("```\nSILENT\n```"), null);
   assert.deepEqual(
-    parseCueOutput("│ ⚡ 第一句点破\n- → 第二句追问\n多余第三行"),
-    ["⚡ 第一句点破", "→ 第二句追问"],
+    parseCueOutput("│ ⚡ 第一行问题\n依据：配置文件缺少校验。\n影响：启动时可能静默回退。\n- → 处理方向：在 loadConfig 里加 schema 检查。"),
+    [
+      "⚡ 第一行问题",
+      "依据：配置文件缺少校验。",
+      "影响：启动时可能静默回退。",
+      "→ 处理方向：在 loadConfig 里加 schema 检查。",
+    ],
+  );
+  // Up to 6 non-empty content lines are preserved; lines beyond 6 are capped cleanly.
+  assert.deepEqual(
+    parseCueOutput("行1\n\n行2\n# 忽略标题\n---\n行3\n行4\n行5\n行6\n行7应被截断"),
+    ["行1", "行2", "行3", "行4", "行5", "行6"],
   );
 
   const plainTheme = { fg: (_c, t) => t, bold: (t) => t };
-  const rendered = renderCueLines(["⚡ 这里其实做重了。", "→ 能不能直接砍掉复杂配置？"], 200, plainTheme);
-  assert.ok(rendered[0].startsWith("── cue ─"));
-  assert.equal(rendered[0].length, 200, "uses full terminal width");
-  assert.equal(rendered.at(-1).length, 200);
-  assert.ok(rendered.includes(""), "blank breathing line between insight and question");
-  assert.ok(rendered.some((l) => l.includes("⚡ ")));
-  assert.ok(rendered.some((l) => l.includes("→ ")));
-  for (const line of rendered) {
+  const rendered2 = renderCueLines(["⚡ 这里有个小提醒。", "→ 下一步可以顺手验证一下。"], 200, plainTheme);
+  assert.ok(rendered2[0].startsWith("── cue ─"));
+  assert.equal(rendered2[0].length, 200, "uses full terminal width");
+  assert.equal(rendered2.at(-1).length, 200);
+  assert.ok(rendered2.includes(""), "blank breathing line in 2-line card");
+  assert.ok(rendered2.some((l) => l.includes("⚡ ")));
+  assert.ok(rendered2.some((l) => l.includes("→ ")));
+
+  // 5-line problem reminder + long wrapped lines must render completely without truncating later lines.
+  const fiveLines = [
+    "⚡ 发现一处明确边界问题：重连逻辑没有清理旧定时器，在网络频繁抖动时会叠出多个并行重试队列。",
+    "依据：client.ts 的 reconnect() 直接 setTimeout，未记录或 clearTimeout 上一次句柄。",
+    "影响：断网恢复后会同时发多份重复请求，可能放大服务端负载。",
+    "💡 可以顺手把句柄存到类字段并在重连/关闭时统一清理。",
+    "→ 要不要让主 Agent 补一个定时器清理单测？",
+  ];
+  const rendered5 = renderCueLines(fiveLines, 50, plainTheme);
+  const unwrapped5 = rendered5.join("");
+  assert.ok(rendered5.length > fiveLines.length + 2, "narrow width soft-wraps long lines without dropping content");
+  assert.ok(unwrapped5.includes("发现一处明确边界问题"), "line 1 rendered");
+  assert.ok(unwrapped5.includes("client.ts"), "line 2 rendered");
+  assert.ok(unwrapped5.includes("放大服务端负载"), "line 3 rendered");
+  assert.ok(unwrapped5.includes("💡 可以顺手把句柄存到类字段"), "line 4 rendered");
+  assert.ok(unwrapped5.includes("→ 要不要让主 Agent 补一个定时器清理单测"), "line 5 rendered after wrapped lines");
+  for (const line of [...rendered2, ...rendered5]) {
     assert.ok(!line.includes("│"), `no vertical border in rendered line: ${line}`);
   }
 });
@@ -247,7 +274,7 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(appendedEntries.length, 1, "custom metadata entry must not falsely invalidate cue");
 
-    // 7. Manual `/cue now` explicitly overrides SILENT rule even right after an auto-SILENT or short/routine turn
+    // 7. Manual `/cue now` allows light reminders AND candidly reports when there is nothing to add (never forcing fabricated flaws)
     appendedEntries.length = 0;
     const shortBranch = [
       { type: "message", id: "su1", message: { role: "user", content: "好的", timestamp: 1 } },
@@ -264,14 +291,45 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
 
     await commands.get("cue").handler("now 看看后续风险", shortCtx);
     await new Promise((r) => setImmediate(r));
-    assert.equal(calls.length, callsBeforeShortAuto + 1, "/cue now always triggers even on routine/short turn");
+    assert.equal(calls.length, callsBeforeShortAuto + 1, "/cue now triggers even on routine/short turn");
     const manualCall = calls.at(-1);
-    assert.ok(manualCall.context.systemPrompt.includes("禁用 `SILENT`"), "/cue now overrides SILENT rule in system prompt");
+    assert.ok(
+      manualCall.context.systemPrompt.includes("目前没有发现值得补充的点") &&
+        !manualCall.context.systemPrompt.includes("70–80%"),
+      "/cue now prompt allows candid no-op and drops 70-80% silence rule",
+    );
     const manualUserText = manualCall.context.messages[0].content[0].text;
-    assert.ok(manualUserText.includes("禁止输出 `SILENT`") && manualUserText.includes("看看后续风险"), "/cue now passes force directive and optional focus");
-    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "⚡ 当前已稳妥同步，接下来优先把本地改动归档提交。\n→ 要不要顺手更新 maintenance.json 里的 pin？" }] });
+    assert.ok(
+      manualUserText.includes("不要硬编") && manualUserText.includes("看看后续风险"),
+      "/cue now passes non-forcing check directive and optional focus",
+    );
+    // 7a. When model returns a multi-line (4-line) reminder, all 4 lines are preserved and rendered.
+    resolveDeferred({
+      stopReason: "stop",
+      content: [
+        {
+          type: "text",
+          text: [
+            "⚡ 同步完成，但本地仓库还有未提交的改动。",
+            "依据：刚才只跑了部署同步，尚未确认是否要纳入本次提交。",
+            "影响：后续如果切分支或拉取更新，容易产生冲突。",
+            "→ 如已确认满意，可以顺手提交归档。",
+          ].join("\n"),
+        },
+      ],
+    });
     await new Promise((r) => setTimeout(r, 10));
-    assert.equal(appendedEntries.length, 1, "/cue now renders the returned cue card");
+    assert.equal(appendedEntries.length, 1, "/cue now renders the returned multi-line cue card");
+    assert.equal(appendedEntries[0].data.lines.length, 4, "all 4 content lines preserved without 2-line truncation");
+
+    // 7b. When model returns SILENT on `/cue now`, candidly show "目前没有发现值得补充的点。" instead of silent drop.
+    appendedEntries.length = 0;
+    await commands.get("cue").handler("now", shortCtx);
+    await new Promise((r) => setImmediate(r));
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "SILENT" }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(appendedEntries.length, 1, "/cue now shows candid no-supplement card on SILENT");
+    assert.deepEqual(appendedEntries[0].data.lines, ["目前没有发现值得补充的点。"]);
   } finally {
     if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
