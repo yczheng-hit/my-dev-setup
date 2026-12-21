@@ -4,7 +4,7 @@
   "private": true,
   "description": "Prefer unread final-answer starts for human fullscreen jump-to-latest actions",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../../LICENSE",
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"

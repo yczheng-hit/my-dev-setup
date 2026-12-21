@@ -96,3 +96,7 @@ git diff --check
 ```
 
 更完整的设计与验证边界见 [UX 方案](docs/pi-ux-roadmap.md)。提交前检查差异；不提交密钥、登录状态、会话、下载依赖、私有主机或机器专用路径。
+
+## License
+
+本项目原创内容采用 MIT + NO CLAUDE License（`MITNC-1.0` / `LicenseRef-MITNC-1.0`），见 [LICENSE](LICENSE)。`packages/` 下自带许可证文件的第三方子包仍沿用其各自原许可证。

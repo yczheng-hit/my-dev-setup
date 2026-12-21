@@ -4,7 +4,7 @@
   "private": true,
   "description": "Show running pi-subagents children as claude-hud style segments on the HUD status line",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../../LICENSE",
   "pi": {
     "extensions": [
       "./extensions/subagent-hud.ts"
