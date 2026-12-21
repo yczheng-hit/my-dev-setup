@@ -49,16 +49,16 @@ test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly bo
     formatModelWithEffort,
   } = await loadCue();
 
-  const kimi = { provider: "openrouter", id: "moonshotai/kimi-k3.1-pro", reasoning: true };
-  const resolved = resolveCueModel("openrouter/moonshotai/kimi-k3.1-pro:high", [kimi]);
-  assert.equal(resolved?.model, kimi);
+  const deepseek = { provider: "openrouter", id: "deepseek/deepseek-v4.1-flash-1214", reasoning: true };
+  const resolved = resolveCueModel("openrouter/deepseek/deepseek-v4.1-flash-1214:high", [deepseek]);
+  assert.equal(resolved?.model, deepseek);
   assert.equal(resolved?.thinkingLevel, "high");
-  assert.equal(resolveCueModel("openrouter/moonshotai/kimi-k3.1-pro:high", []), undefined);
-  assert.equal(formatModelWithEffort("openrouter/moonshotai/kimi-k3.1-pro:high", "medium"), "openrouter/moonshotai/kimi-k3.1-pro:medium");
-  assert.equal(formatModelWithEffort("openrouter/moonshotai/kimi-k3.1-pro:high", "off"), "openrouter/moonshotai/kimi-k3.1-pro");
+  assert.equal(resolveCueModel("openrouter/deepseek/deepseek-v4.1-flash-1214:high", []), undefined);
+  assert.equal(formatModelWithEffort("openrouter/deepseek/deepseek-v4.1-flash-1214:high", "medium"), "openrouter/deepseek/deepseek-v4.1-flash-1214:medium");
+  assert.equal(formatModelWithEffort("openrouter/deepseek/deepseek-v4.1-flash-1214:high", "off"), "openrouter/deepseek/deepseek-v4.1-flash-1214");
 
-  assert.equal(formatCueStatusBar({ enabled: true, running: false, modelSelector: "openrouter/moonshotai/kimi-k3.1-pro:high", thinkingLevel: "high" }), "cue: kimi-k3.1-pro:high ON");
-  assert.equal(formatCueStatusBar({ enabled: true, running: true, modelSelector: "openrouter/moonshotai/kimi-k3.1-pro:high", thinkingLevel: "high" }), "cue: kimi-k3.1-pro:high …");
+  assert.equal(formatCueStatusBar({ enabled: true, running: false, modelSelector: "openrouter/deepseek/deepseek-v4.1-flash-1214:high", thinkingLevel: "high" }), "cue: deepseek-v4.1-flash-1214:high ON");
+  assert.equal(formatCueStatusBar({ enabled: true, running: true, modelSelector: "openrouter/deepseek/deepseek-v4.1-flash-1214:high", thinkingLevel: "high" }), "cue: deepseek-v4.1-flash-1214:high …");
   assert.equal(formatCueStatusBar({ enabled: false, running: false, missingModel: true }), "cue: OFF (no model) ⚠");
   assert.equal(formatCueStatusBar({ enabled: false, running: false, missingModel: false }), "cue: OFF");
 
@@ -122,7 +122,7 @@ test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly bo
   }
 });
 
-test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, and guards stale in-flight results", async () => {
+test("cue auto-disables when default model is missing, fires on agent_settled, and guards stale in-flight results", async () => {
   const { default: cueExtension } = await loadCue();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cue-ext-test-"));
   const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -177,8 +177,8 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     handlers.get("session_start")({}, missingCtx);
     assert.ok(notices.some((n) => n.level === "warning" && n.msg.includes("cue 已关闭")));
 
-    // 2. Available kimi-k3.1-pro -> fires on agent_settled and renders widget
-    const kimi = { provider: "openrouter", id: "moonshotai/kimi-k3.1-pro", reasoning: true };
+    // 2. Available default deepseek-v4.1-flash-1214 -> fires on agent_settled and renders widget
+    const defaultModel = { provider: "openrouter", id: "deepseek/deepseek-v4.1-flash-1214", reasoning: true };
     let resolveDeferred;
     const calls = [];
     const liveCtx = {
@@ -187,7 +187,7 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
       isIdle: () => idle,
       hasPendingMessages: () => false,
       modelRegistry: {
-        getAvailable: () => [kimi],
+        getAvailable: () => [defaultModel],
         streamSimple: (model, context, options) => {
           calls.push({ model, context, options });
           return {
@@ -252,9 +252,9 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     };
     await commands.get("cue").handler("effort medium", statusCtx);
     assert.equal(statuses.at(-1)?.id, "cue");
-    assert.equal(statuses.at(-1)?.text, "cue: kimi-k3.1-pro:medium ON");
+    assert.equal(statuses.at(-1)?.text, "cue: deepseek-v4.1-flash-1214:medium ON");
     const savedCfg = JSON.parse(fs.readFileSync(path.join(root, "cue/config.json"), "utf8"));
-    assert.equal(savedCfg.model, "openrouter/moonshotai/kimi-k3.1-pro:medium");
+    assert.equal(savedCfg.model, "openrouter/deepseek/deepseek-v4.1-flash-1214:medium");
 
     // 6. Background `type: "custom"` entries appended while cue is in-flight must NOT falsely drop the cue card
     const branchWithCustom = [...branch];
@@ -330,6 +330,74 @@ test("cue auto-disables when kimi-k3.1-pro is missing, fires on agent_settled, a
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(appendedEntries.length, 1, "/cue now shows candid no-supplement card on SILENT");
     assert.deepEqual(appendedEntries[0].data.lines, ["目前没有发现值得补充的点。"]);
+
+    // 8. Hot-switch: external edit to cue/config.json refreshes status bar via fs.watch AND switches model on next turn
+    const altModel = { provider: "openrouter", id: "moonshotai/kimi-k3.1-pro", reasoning: true };
+    const hotStatuses = [];
+    const hotCtx = {
+      ...liveCtx,
+      modelRegistry: {
+        ...liveCtx.modelRegistry,
+        getAvailable: () => [defaultModel, altModel],
+      },
+      ui: { ...liveCtx.ui, setStatus: (id, text) => hotStatuses.push({ id, text }) },
+    };
+    handlers.get("session_start")({}, hotCtx);
+    fs.mkdirSync(path.join(root, "cue"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "cue", "config.json"),
+      JSON.stringify({ enabled: true, model: "openrouter/moonshotai/kimi-k3.1-pro:low" }, null, 2),
+      "utf8",
+    );
+    // Re-attach watcher when dir exists and modify config externally to trigger fs.watch + debounce
+    handlers.get("session_start")({}, hotCtx);
+    hotStatuses.length = 0;
+    const cfgPath = path.join(root, "cue", "config.json");
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({ enabled: true, model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high" }, null, 2),
+      "utf8",
+    );
+    // Wait past 120ms debounce for fs.watch live status bar refresh
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(
+      hotStatuses.at(-1)?.text,
+      "cue: deepseek-v4.1-flash-1214:high ON",
+      "fs.watch hot-reloads status bar immediately when config.json changes",
+    );
+
+    // Fallback mtime check inside scheduleCue picks up immediate edits even before debounce fires
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({ enabled: true, model: "openrouter/moonshotai/kimi-k3.1-pro:low" }, null, 2),
+      "utf8",
+    );
+    const futureTime = new Date(Date.now() + 2000);
+    fs.utimesSync(cfgPath, futureTime, futureTime);
+    const callsBeforeHotTurn = calls.length;
+    handlers.get("agent_settled")({ aborted: false }, hotCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, callsBeforeHotTurn + 1);
+    assert.equal(calls.at(-1).model, altModel, "scheduleCue mtime fallback hot-switches model immediately");
+    assert.equal(calls.at(-1).options.reasoning, "low", "scheduleCue mtime fallback hot-switches thinking level");
+    resolveDeferred({ stopReason: "stop", content: [{ type: "text", text: "SILENT" }] });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Session-local `/cue off` is respected even if config.json changes externally
+    await commands.get("cue").handler("off", hotCtx);
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({ enabled: true, model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high" }, null, 2),
+      "utf8",
+    );
+    const futureTime2 = new Date(Date.now() + 4000);
+    fs.utimesSync(cfgPath, futureTime2, futureTime2);
+    const callsWhileOff = calls.length;
+    handlers.get("agent_settled")({ aborted: false }, hotCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, callsWhileOff, "external config change must not override session-local /cue off");
+
+    handlers.get("session_shutdown")({}, hotCtx);
   } finally {
     if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = savedAgentDir;

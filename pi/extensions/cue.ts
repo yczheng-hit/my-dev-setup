@@ -41,7 +41,7 @@ export interface CueConfig {
 
 export const DEFAULT_CUE_CONFIG: CueConfig = {
   enabled: true,
-  model: "openrouter/moonshotai/kimi-k3.1-pro:high",
+  model: "openrouter/deepseek/deepseek-v4.1-flash-1214:high",
   maxRecentMessages: 16,
   minReplyChars: 40,
 };
@@ -482,7 +482,90 @@ export default function cueExtension(pi: ExtensionAPI): void {
   let inFlightQueue: Promise<void> = Promise.resolve();
   let lastCtx: ExtensionContext | undefined;
   let lastOutcome = "未触发";
+  let sessionManualOff = false;
+  let lastConfigSignature = "";
+  let configWatchers: fs.FSWatcher[] = [];
+  let configDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 
+  function cueConfigPaths(cwd: string, agentDir = getAgentDir()): string[] {
+    return [
+      path.join(agentDir, "cue", "config.json"),
+      path.join(cwd, ".pi", "cue", "config.json"),
+    ];
+  }
+
+  function readCueConfigSignature(cwd: string, agentDir = getAgentDir()): string {
+    return cueConfigPaths(cwd, agentDir)
+      .map((file) => {
+        try {
+          const st = fs.statSync(file);
+          return `${st.mtimeMs}:${st.size}`;
+        } catch {
+          return "missing";
+        }
+      })
+      .join("|");
+  }
+
+  function stopConfigWatchers(): void {
+    if (configDebounceTimer) {
+      clearTimeout(configDebounceTimer);
+      configDebounceTimer = undefined;
+    }
+    for (const watcher of configWatchers) {
+      try {
+        watcher.close();
+      } catch {}
+    }
+    configWatchers = [];
+  }
+
+  function syncConfigIfChanged(ctx = lastCtx): boolean {
+    if (!ctx) return false;
+    const signature = readCueConfigSignature(ctx.cwd);
+    if (signature === lastConfigSignature) return false;
+    lastConfigSignature = signature;
+    if (sessionManualOff) {
+      config = loadCueConfig(ctx.cwd);
+      updateStatusBar(ctx);
+      return false;
+    }
+    configureForContext(ctx, { notifyOnMissing: false });
+    return true;
+  }
+
+  function scheduleConfigHotSync(): void {
+    if (configDebounceTimer) clearTimeout(configDebounceTimer);
+    configDebounceTimer = setTimeout(() => {
+      configDebounceTimer = undefined;
+      syncConfigIfChanged(lastCtx);
+    }, 120);
+    configDebounceTimer.unref?.();
+  }
+
+  function startConfigWatchers(ctx: ExtensionContext): void {
+    stopConfigWatchers();
+    const dirs = new Set(cueConfigPaths(ctx.cwd).map((file) => path.dirname(file)));
+    for (const dir of dirs) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        const watcher = fs.watch(dir, (_eventType, filename) => {
+          if (!filename || filename === "config.json") {
+            scheduleConfigHotSync();
+          }
+        });
+        watcher.on("error", () => {
+          try {
+            watcher.close();
+          } catch {}
+        });
+        watcher.unref?.();
+        configWatchers.push(watcher);
+      } catch {
+        // Fall back gracefully to mtime check inside scheduleCue().
+      }
+    }
+  }
   function lastMessageEntryId(branch: readonly SessionEntry[]): string | null {
     for (let i = branch.length - 1; i >= 0; i--) {
       if (branch[i]?.type === "message") return branch[i].id;
@@ -524,6 +607,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
   ): boolean {
     lastCtx = ctx;
     config = loadCueConfig(ctx.cwd);
+    lastConfigSignature = readCueConfigSignature(ctx.cwd);
     if (options.overrideModel) config.model = options.overrideModel;
     const wantEnabled = options.forceEnable ?? config.enabled;
     if (!wantEnabled) {
@@ -559,6 +643,8 @@ export default function cueExtension(pi: ExtensionAPI): void {
   }
 
   function scheduleCue(ctx: ExtensionContext, force = false, focus = ""): void {
+    lastCtx = ctx;
+    syncConfigIfChanged(ctx);
     if (!enabled || !activeModel || !ctx.hasUI) return;
     if (!force && (!ctx.isIdle() || ctx.hasPendingMessages())) return;
 
@@ -704,7 +790,9 @@ export default function cueExtension(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     cancelAndClear(ctx);
+    sessionManualOff = false;
     configureForContext(ctx, { notifyOnMissing: true });
+    startConfigWatchers(ctx);
   });
 
   pi.on("input", (_event, ctx) => {
@@ -721,11 +809,15 @@ export default function cueExtension(pi: ExtensionAPI): void {
 
   pi.on("session_switch", (_event, ctx) => {
     cancelAndClear(ctx);
+    sessionManualOff = false;
     configureForContext(ctx, { notifyOnMissing: false });
+    startConfigWatchers(ctx);
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
+    stopConfigWatchers();
     cancelAndClear(ctx);
+    lastCtx = undefined;
   });
 
   // Fires only AFTER the primary session finishes outputting completely and settles to idle.
@@ -761,6 +853,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
         return;
       }
       if (sub === "off") {
+        sessionManualOff = true;
         enabled = false;
         missingModel = false;
         disabledReason = "手动关闭";
@@ -769,6 +862,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
         return;
       }
       if (sub === "on") {
+        sessionManualOff = false;
         const ok = configureForContext(ctx, { notifyOnMissing: true, forceEnable: true });
         if (ok) ctx.ui.notify(`cue 已开启（model=${config.model}）。`, "info");
         return;
@@ -792,9 +886,12 @@ export default function cueExtension(pi: ExtensionAPI): void {
             nextModel = formatModelWithEffort(nextModel, parsedOld.effort);
           }
         }
+        sessionManualOff = false;
         const ok = configureForContext(ctx, { notifyOnMissing: true, forceEnable: true, overrideModel: nextModel });
         if (ok) {
           saveUserCueConfig({ model: nextModel, enabled: true });
+          lastConfigSignature = readCueConfigSignature(ctx.cwd);
+          startConfigWatchers(ctx);
           ctx.ui.notify(`cue 模型已切换并保存：${nextModel}`, "info");
         }
         return;
@@ -815,12 +912,16 @@ export default function cueExtension(pi: ExtensionAPI): void {
         const nextModel = formatModelWithEffort(config.model, nextEffort);
         const ok = configureForContext(ctx, { notifyOnMissing: true, forceEnable: enabled, overrideModel: nextModel });
         saveUserCueConfig({ model: nextModel });
+        lastConfigSignature = readCueConfigSignature(ctx.cwd);
+        startConfigWatchers(ctx);
         if (ok || !enabled) {
           ctx.ui.notify(`cue 思考深度已切换并保存：${nextEffort}（${nextModel}）`, "info");
         }
         return;
       }
       if (sub === "now") {
+        sessionManualOff = false;
+        syncConfigIfChanged(ctx);
         if (!enabled) {
           const ok = configureForContext(ctx, { notifyOnMissing: true, forceEnable: true });
           if (!ok) return;

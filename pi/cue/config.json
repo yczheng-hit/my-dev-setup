@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "model": "openrouter/moonshotai/kimi-k3.1-pro:high",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash-1214:high",
   "maxRecentMessages": 16,
   "minReplyChars": 40
 }
