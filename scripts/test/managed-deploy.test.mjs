@@ -51,28 +51,28 @@ test('prospective extension tree matches managed apply, prune and retained edits
   const f = fixture(); try {
     f.apply(f.plan());
     const dir = path.join(f.agentDir, 'extensions');
-    f.put(path.join(dir, 'question.ts'), 'custom same path');
+    f.put(path.join(dir, 'handoff.ts'), 'custom same path');
     f.put(path.join(dir, 'custom.ts'), 'unknown extension');
     f.put(path.join(dir, 'local-secret.json'), '{"doNotCopy":"SYNTHETIC_SECRET"}');
-    fs.unlinkSync(path.join(f.repo, 'pi/extensions/todo.ts'));
+    fs.unlinkSync(path.join(f.repo, 'pi/extensions/ccstyle-toggle.ts'));
     const tree = planExtensionTree(f.repo, f.agentDir);
-    assert.equal(tree.get('question.ts').toString(), 'custom same path');
+    assert.equal(tree.get('handoff.ts').toString(), 'custom same path');
     assert.equal(tree.get('custom.ts').toString(), 'unknown extension');
-    assert.equal(tree.has('todo.ts'), false); assert.equal(tree.has('local-secret.json'), false);
+    assert.equal(tree.has('ccstyle-toggle.ts'), false); assert.equal(tree.has('local-secret.json'), false);
     f.apply(f.plan());
-    assert.equal(fs.existsSync(path.join(dir, 'todo.ts')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'ccstyle-toggle.ts')), false);
     for (const [relative, bytes] of tree) assert.deepEqual(fs.readFileSync(path.join(dir, relative)), bytes);
   } finally { f.cleanup(); }
 });
 test('prune only unchanged owned stale resources; preserve modified and unknown extensions', () => {
   const f = fixture(); try {
     const first = f.apply(f.plan()); assert.ok(first);
-    const managed = path.join(f.agentDir, 'extensions/question.ts');
-    const modified = path.join(f.agentDir, 'extensions/todo.ts');
+    const managed = path.join(f.agentDir, 'extensions/handoff.ts');
+    const modified = path.join(f.agentDir, 'extensions/ccstyle-toggle.ts');
     const unknown = path.join(f.agentDir, 'extensions/official-herdr.ts');
     f.put(modified, 'custom edited content'); f.put(unknown, 'not ours');
-    fs.unlinkSync(path.join(f.repo, 'pi/extensions/question.ts'));
-    fs.unlinkSync(path.join(f.repo, 'pi/extensions/todo.ts'));
+    fs.unlinkSync(path.join(f.repo, 'pi/extensions/handoff.ts'));
+    fs.unlinkSync(path.join(f.repo, 'pi/extensions/ccstyle-toggle.ts'));
     const plan = f.plan();
     assert.ok(plan.changes.some((item) => item.target === managed && item.data === null));
     assert.ok(!plan.changes.some((item) => item.target === modified || item.target === unknown));
@@ -84,7 +84,7 @@ test('prune only unchanged owned stale resources; preserve modified and unknown 
 });
 test('existing custom desired extension and later custom edits are preserved', () => {
   const f = fixture(); try {
-    const target = path.join(f.agentDir, 'extensions/question.ts');
+    const target = path.join(f.agentDir, 'extensions/handoff.ts');
     f.put(target, 'custom');
     const plan = f.plan(); assert.match(plan.warnings.join('\n'), /preserved custom/);
     f.apply(plan); assert.equal(fs.readFileSync(target, 'utf8'), 'custom');

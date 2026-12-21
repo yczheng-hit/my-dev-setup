@@ -8,6 +8,7 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, type Component } from "@earendil-works/pi-tui";
+import { walkComponentTree } from "./lib/tui-bridge.ts";
 
 type AnyObject = Record<string | symbol, any>;
 
@@ -88,28 +89,6 @@ export function patchMarkdownPrototype(
   return true;
 }
 
-function walkComponentTree(root: unknown, visit: (node: AnyObject) => void): void {
-  const seen = new WeakSet<object>();
-  const stack: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 0 }];
-  while (stack.length > 0) {
-    const item = stack.pop()!;
-    const node = item.node;
-    if (!node || typeof node !== "object" || item.depth > 20 || seen.has(node)) continue;
-    seen.add(node);
-    const obj = node as AnyObject;
-    visit(obj);
-    const nextDepth = item.depth + 1;
-    for (const key of ["children", "layoutRoot", "root", "content", "component", "chatContainer", "documentContainer", "screen"]) {
-      const val = obj[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (const child of val) stack.push({ node: child, depth: nextDepth });
-      } else {
-        stack.push({ node: val, depth: nextDepth });
-      }
-    }
-  }
-}
 
 export default function markdownBrExtension(pi: ExtensionAPI): void {
   const restoreFns: Array<() => void> = [];

@@ -3,7 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { diffSettingsSnapshot, readSettingsSnapshot } from "../../pi/extensions/hot-sync-settings.ts";
+import {
+	diffSettingsSnapshot,
+	readSettingsSnapshot,
+	shouldSyncActiveSessionModel,
+} from "../../pi/extensions/hot-sync-settings.ts";
 
 test("readSettingsSnapshot and diffSettingsSnapshot detect model, thinking, and enabledModels updates", () => {
 	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hot-sync-test-")));
@@ -53,4 +57,17 @@ test("readSettingsSnapshot and diffSettingsSnapshot detect model, thinking, and 
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}
+});
+
+
+test("shouldSyncActiveSessionModel allows fresh sessions and protects active sessions from cross-pane model hijack", () => {
+	assert.equal(shouldSyncActiveSessionModel([]), true);
+	assert.equal(
+		shouldSyncActiveSessionModel([{ type: "custom", customType: "modes", data: { mode: "default" } }]),
+		true,
+	);
+	assert.equal(
+		shouldSyncActiveSessionModel([{ type: "message", message: { role: "user", content: "hello" } }]),
+		false,
+	);
 });

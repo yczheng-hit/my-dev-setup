@@ -376,6 +376,15 @@ export function shouldRunCueForTurn(input: {
   if (GREETING_RE.test(input.lastUserText) && input.lastAssistantText.length < input.minReplyChars * 2) {
     return false;
   }
+  const trimmedUser = input.lastUserText.trim();
+  const isRoutineAck =
+    trimmedUser.length <= 16 &&
+    /^(?:ok|okay|yes|yep|sure|thanks|thank you|got it|done|lgtm|好|好的|可以|行|嗯|收到|继续|谢谢|推送吧?|提交吧?|push吧?)[!！。.~～]*$/i.test(
+      trimmedUser,
+    );
+  if (isRoutineAck && input.lastAssistantText.length < input.minReplyChars * 4) {
+    return false;
+  }
   return input.lastAssistantText.length >= input.minReplyChars;
 }
 
@@ -691,7 +700,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
           {
             reasoning: thinkingLevel,
             signal: controller.signal,
-            cacheRetention: "none",
+            cacheRetention: "short",
             maxTokens: 8192,
             sessionId: uuidv7(),
           },

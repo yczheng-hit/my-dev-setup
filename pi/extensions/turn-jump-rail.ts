@@ -8,6 +8,7 @@
  *   (clicking the same tick again toggles to that turn's user prompt).
  */
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import { unwrapScreen } from "./lib/tui-bridge.ts";
 import type {
 	Component,
 	OverlayHandle,
@@ -61,19 +62,9 @@ const EMPTY_COMPONENT: Component = {
 	invalidate: () => {},
 };
 
+
 export function resolveRenderer(reference: AnyObject): AltScreen {
-	const probe = Symbol("pi-turn-jump-rail-receiver");
-	reference[probe] = function (this: AnyObject) {
-		return this;
-	};
-	let target: AnyObject | undefined;
-	try {
-		target = reference[probe]();
-		return (target ?? reference) as AltScreen;
-	} finally {
-		if (target) delete target[probe];
-		else reference[probe] = undefined;
-	}
+	return (unwrapScreen<AltScreen>(reference) ?? reference) as AltScreen;
 }
 
 // Pi 1.6+ components already cache their own render(width) output and invalidate it

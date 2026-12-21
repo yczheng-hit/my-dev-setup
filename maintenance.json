@@ -13,7 +13,7 @@
   "toolCheckouts": {
     "pi-btw-split": { "commit": "d4abb9b9864678d82d615b2eb6fd388e116614f8", "policy": "repository-only" },
     "herdr-monitor": { "commit": "285210694a51e5982e2426fe1f394a8c2f32af7f", "policy": "repository-only" },
-    "basic-memory": { "commit": "846dca8216095211c2baf838bdc4eff6517ef80e", "policy": "repository-only" }
+    "basic-memory": { "commit": "f8ae7c9bbd4099f1de68cab5beebe770ad7998cf", "policy": "repository-only" }
   },
   "repositoryPackages": {
     "packages/picc-permission-modes": { "kind": "patched", "upstream": "@ladbabynpm/picc-permission-modes", "policy": "repository-only" },

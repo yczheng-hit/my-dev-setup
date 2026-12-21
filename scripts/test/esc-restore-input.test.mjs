@@ -24,6 +24,11 @@ async function createSessionFixture({ onStream, tools = [] } = {}) {
 	fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
 	fs.mkdirSync(cwd, { recursive: true });
 	fs.copyFileSync(extensionPath, path.join(agentDir, "extensions/esc-restore-input.ts"));
+	fs.mkdirSync(path.join(agentDir, "extensions/lib"), { recursive: true });
+	fs.copyFileSync(
+		path.join(repo, "pi/extensions/lib/tui-bridge.ts"),
+		path.join(agentDir, "extensions/lib/tui-bridge.ts"),
+	);
 
 	const require = createRequire(path.join(host, "package.json"));
 	const sdk = await import(pathToFileURL(path.join(host, "dist/index.js")));

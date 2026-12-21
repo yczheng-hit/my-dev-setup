@@ -63,6 +63,21 @@ export function diffSettingsSnapshot(
 	return { modelChanged, thinkingChanged, enabledModelsChanged };
 }
 
+
+/**
+ * Only auto-switch the session model when another pane changes global defaultModel if this
+ * session has no conversation messages yet. Switching an already-active session mid-thread
+ * silently busts provider Prompt Cache and disrupts stateful providers (Devin/Codex).
+ */
+export function shouldSyncActiveSessionModel(branch: readonly unknown[]): boolean {
+	for (const raw of branch) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as { type?: string };
+		if (entry.type === "message") return false;
+	}
+	return true;
+}
+
 function fileMtimeMs(filePath: string): number {
 	try {
 		return fs.statSync(filePath).mtimeMs;
@@ -138,8 +153,10 @@ export default function hotSyncSettings(pi: ExtensionAPI): void {
 				} catch {}
 			}
 
-			// 2. Sync default model if changed in another pane
-			if (diff.modelChanged && next.defaultProvider && next.defaultModel) {
+			// 2. Sync default model ONLY for fresh/empty sessions (never hijack an active pane's model/cache)
+			const branch = (ctx.sessionManager as { getBranch?: () => unknown[] } | undefined)?.getBranch?.() ?? [];
+			const canAutoSwitchModel = shouldSyncActiveSessionModel(branch);
+			if (diff.modelChanged && canAutoSwitchModel && next.defaultProvider && next.defaultModel) {
 				const current = ctx.model;
 				if (!current || current.provider !== next.defaultProvider || current.id !== next.defaultModel) {
 					const target = ctx.modelRegistry.find(next.defaultProvider, next.defaultModel);
@@ -149,12 +166,12 @@ export default function hotSyncSettings(pi: ExtensionAPI): void {
 				}
 			}
 
-			// 3. Sync thinking level if defaultThinkingLevel or per-model thinking level changed
+			// 3. Sync thinking level for fresh sessions or when the current model's explicit per-model level changed
 			if (diff.thinkingChanged) {
 				const model = ctx.model;
 				const modelKey = model ? `${model.provider}/${model.id}` : undefined;
 				const perModelLevel = modelKey ? next.modelThinkingLevels?.[modelKey] : undefined;
-				const desiredLevel = (perModelLevel ?? next.defaultThinkingLevel) as any;
+				const desiredLevel = (perModelLevel ?? (canAutoSwitchModel ? next.defaultThinkingLevel : undefined)) as any;
 				if (desiredLevel && pi.getThinkingLevel() !== desiredLevel) {
 					pi.setThinkingLevel(desiredLevel);
 				}
@@ -251,6 +268,29 @@ export default function hotSyncSettings(pi: ExtensionAPI): void {
 		}
 	});
 
+	pi.registerCommand("sync-model", {
+		description: "Pull global defaultProvider/defaultModel & thinking level from ~/.pi/agent/settings.json into this session",
+		handler: async (_args, ctx) => {
+			const snap = readSettingsSnapshot(settingsPath);
+			if (!snap?.defaultProvider || !snap?.defaultModel) {
+				ctx.ui.notify("settings.json 中未配置 defaultProvider/defaultModel", "warning");
+				return;
+			}
+			await ctx.modelRegistry.refresh({ allowNetwork: false }).catch(() => {});
+			const target = ctx.modelRegistry.find(snap.defaultProvider, snap.defaultModel);
+			if (!target) {
+				ctx.ui.notify(`未找到模型 ${snap.defaultProvider}/${snap.defaultModel}`, "warning");
+				return;
+			}
+			await pi.setModel(target);
+			const modelKey = `${target.provider}/${target.id}`;
+			const desiredLevel = (snap.modelThinkingLevels?.[modelKey] ?? snap.defaultThinkingLevel) as any;
+			if (desiredLevel && pi.getThinkingLevel() !== desiredLevel) {
+				pi.setThinkingLevel(desiredLevel);
+			}
+			ctx.ui.notify(`已同步全局默认模型：${modelKey}${desiredLevel ? ` (${desiredLevel})` : ""}`, "info");
+		},
+	});
 	pi.on("session_shutdown", () => {
 		cleanup();
 		activeCtx = undefined;

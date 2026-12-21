@@ -74,6 +74,10 @@ test("resolveCueModel, shouldRunCueForTurn, parseCueOutput, and copy-friendly bo
     shouldRunCueForTurn({ lastUserText: "分析下架构", lastAssistantText: "x".repeat(200), hadToolCallsInLastTurn: false, lastStopReason: "aborted", minReplyChars: 120 }),
     false,
   );
+  assert.equal(
+    shouldRunCueForTurn({ lastUserText: "推送吧", lastAssistantText: "已推送 origin/main，工作区干净。", hadToolCallsInLastTurn: false, lastStopReason: "stop", minReplyChars: 40 }),
+    false,
+  );
 
   assert.equal(parseCueOutput("SILENT"), null);
   assert.equal(parseCueOutput("```\nSILENT\n```"), null);

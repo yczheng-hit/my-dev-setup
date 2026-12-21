@@ -4,48 +4,16 @@
  * context_edit entries (without navigating the session tree or closing /btw).
  */
 import type { ContextEditEntryDraft, ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
+import {
+	resolveChatContainer,
+	unwrapScreen,
+	type ChatContainerLike,
+	type ScreenLike,
+} from "./lib/tui-bridge.ts";
 
 const STEER_INTERRUPT_ENTRY = "cc-steer.interrupted";
 const PROBE_WIDGET_KEY = "esc-restore-input-probe";
 
-type ChatContainerLike = {
-	children?: unknown[];
-	invalidate?: () => void;
-};
-
-type ScreenLike = {
-	getPrimaryScrollView?: () => { child?: { children?: unknown[] } } | undefined;
-	children?: Array<{ children?: unknown[] }>;
-	requestRender?: () => void;
-};
-
-function unwrapScreen(raw: unknown): ScreenLike | undefined {
-	if (!raw || typeof raw !== "object") return undefined;
-	const ref = raw as Record<string, unknown>;
-	const probe = "__escRestoreUnwrap__";
-	ref[probe] = function (this: unknown) {
-		return this;
-	};
-	let target: unknown;
-	try {
-		target = (ref[probe] as () => unknown)();
-		return (target ?? ref) as ScreenLike;
-	} catch {
-		return ref as ScreenLike;
-	} finally {
-		if (target && typeof target === "object") {
-			delete (target as Record<string, unknown>)[probe];
-		}
-		delete ref[probe];
-	}
-}
-
-function resolveChatContainer(screen: ScreenLike | undefined): ChatContainerLike | undefined {
-	if (!screen) return undefined;
-	const doc = screen.getPrimaryScrollView?.()?.child ?? screen.children?.[0];
-	const chat = doc?.children?.[2] as ChatContainerLike | undefined;
-	return chat && Array.isArray(chat.children) ? chat : undefined;
-}
 
 interface ActiveRun {
 	rawText: string;

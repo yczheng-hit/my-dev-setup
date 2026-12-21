@@ -41,7 +41,6 @@
     "npm:pi-omp-advisor",
     "npm:pi-hashline-edit-pro",
     "npm:pi-repl-py",
-    "npm:pi-context",
     "repo:packages/pi-scheduler",
     "npm:@narumitw/pi-goal",
     "repo:tools/pi-btw-split",
