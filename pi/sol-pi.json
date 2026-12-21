@@ -10,8 +10,7 @@
     "strategy": "dynamic-ai",
     "thresholds": {
       "startRatio": 0.7,
-      "targetRatio": 0.5,
-      "ceilingRatio": 0.8
+      "targetRatio": 0.5
     },
     "protection": {
       "keepRecentToolRounds": 3,
@@ -22,12 +21,12 @@
       "excerptTargetBytes": 8192
     },
     "summary": {
-      "provider": "nvidia-inference",
-      "model": "azure/openai/eccn-gpt-6.1-terra"
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v4.1-flash-1214"
     },
     "verification": {
-      "provider": "nvidia-inference",
-      "model": "azure/openai/eccn-gpt-6.1-terra"
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v4.1-flash-1214"
     }
   }
 }
