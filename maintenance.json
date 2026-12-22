@@ -11,7 +11,7 @@
     "gitRef": "HEAD"
   },
   "toolCheckouts": {
-    "pi-btw-split": { "commit": "d4abb9b9864678d82d615b2eb6fd388e116614f8", "policy": "repository-only" },
+    "pi-btw-split": { "commit": "8e50a3c769ed01a6e4793ad6afefb8943df90224", "policy": "repository-only" },
     "herdr-monitor": { "commit": "285210694a51e5982e2426fe1f394a8c2f32af7f", "policy": "repository-only" },
     "basic-memory": { "commit": "f8ae7c9bbd4099f1de68cab5beebe770ad7998cf", "policy": "repository-only" }
   },
