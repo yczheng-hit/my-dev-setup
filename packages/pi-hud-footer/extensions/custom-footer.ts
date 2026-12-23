@@ -35,6 +35,30 @@ export default function (pi: ExtensionAPI) {
 	let editorInstalled = false;
 	let previousEditorFactory: ReturnType<ExtensionContext["ui"]["getEditorComponent"]> | undefined;
 	const editorState: HudEditorState = {};
+	let currentStage: "waiting" | "generating" | "compacting" = "waiting";
+	const activeTools = new Map<string, string>();
+	let lastRunningCtx: ExtensionContext | undefined;
+
+	function formatStageMessage(elapsed: string, lang: HudLanguageSetting): string {
+		const isZh = lang === "zh";
+		if (currentStage === "compacting") {
+			return isZh ? `正在压缩上下文 (${elapsed})` : `Compacting context (${elapsed})`;
+		}
+		if (activeTools.size > 0) {
+			const names = [...activeTools.values()];
+			if (names.length === 1) {
+				return isZh ? `执行 ${names[0]} (${elapsed})` : `Running ${names[0]} (${elapsed})`;
+			}
+			const preview = [...new Set(names)].slice(0, 2).join(", ");
+			return isZh
+				? `并行执行 ${names.length} 个工具: ${preview} (${elapsed})`
+				: `Running ${names.length} tools: ${preview} (${elapsed})`;
+		}
+		if (currentStage === "generating") {
+			return isZh ? `正在生成 (${elapsed})` : `Generating (${elapsed})`;
+		}
+		return isZh ? `等待模型响应 (${elapsed})` : `Waiting for model (${elapsed})`;
+	}
 	const commandI18n = getI18n(DEFAULT_CONFIG.language);
 
 	function currentI18n() {
@@ -108,7 +132,7 @@ export default function (pi: ExtensionAPI) {
 		if (agentStartedAt === undefined || uiPromptActive) return;
 		const i18n = currentI18n();
 		const elapsed = fmtTurnDuration(Date.now() - agentStartedAt, i18n.language);
-		ctx.ui.setWorkingMessage(i18n.workingMessage(elapsed));
+		ctx.ui.setWorkingMessage(formatStageMessage(elapsed, i18n.language));
 	}
 
 	function stopRunningTimer(ctx?: ExtensionContext) {
@@ -275,8 +299,37 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_start", (_event, ctx) => {
 		running = true;
 		uiPromptActive = false;
+		currentStage = "waiting";
+		activeTools.clear();
+		lastRunningCtx = ctx;
 		agentStartedAt = Date.now();
 		startRunningTimer(ctx);
+	});
+
+	pi.on("tool_execution_start", (event, ctx) => {
+		if (event?.toolCallId && event?.toolName) {
+			activeTools.set(String(event.toolCallId), String(event.toolName));
+		}
+		lastRunningCtx = ctx;
+		if (running && ctx.mode === "tui") updateRunningMessage(ctx);
+	});
+
+	pi.on("tool_execution_end", (event, ctx) => {
+		if (event?.toolCallId) activeTools.delete(String(event.toolCallId));
+		if (activeTools.size === 0 && running) currentStage = "waiting";
+		lastRunningCtx = ctx;
+		if (running && ctx.mode === "tui") updateRunningMessage(ctx);
+	});
+
+	pi.on("session_before_compact", (_event, ctx) => {
+		currentStage = "compacting";
+		lastRunningCtx = ctx;
+		if (running && ctx.mode === "tui") updateRunningMessage(ctx);
+	});
+
+	pi.on("session_compact", (_event, ctx) => {
+		if (currentStage === "compacting") currentStage = "waiting";
+		if (running && ctx.mode === "tui") updateRunningMessage(ctx);
 	});
 
 	pi.on("ui_prompt_start", (_event, ctx) => {
@@ -293,6 +346,10 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("message_update", (event) => {
 		if (event.message.role !== "assistant") return;
+		if (activeTools.size === 0 && currentStage !== "generating") {
+			currentStage = "generating";
+			if (lastRunningCtx && running && lastRunningCtx.mode === "tui") updateRunningMessage(lastRunningCtx);
+		}
 		updateMessageTokenRate(event.message, deltaTokensFromUpdate(event.assistantMessageEvent));
 	});
 
@@ -304,6 +361,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_end", (_event, ctx) => {
 		running = false;
 		uiPromptActive = false;
+		currentStage = "waiting";
+		activeTools.clear();
+		lastRunningCtx = undefined;
 		const elapsed = agentStartedAt === undefined ? undefined : Date.now() - agentStartedAt;
 		if (elapsed !== undefined) lastTurnDuration = elapsed;
 		agentStartedAt = undefined;

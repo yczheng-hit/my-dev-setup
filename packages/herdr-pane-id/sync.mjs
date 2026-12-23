@@ -54,8 +54,8 @@ await coalesceSync(async () => {
       // A label report replaces this source's whole label set, so always send all of them.
       // `labels` is the merged view: a pi-reported reason ("<n> plan ready") is kept as
       // long as its number is current.
-      const blockedOk = labels.blocked === num || labels.blocked?.startsWith(`${num} `);
-      if (STATES.some((state) => labels[state] !== num) || !blockedOk) {
+      const stateOk = (state) => labels[state] === num || labels[state]?.startsWith(`${num} `);
+      if (STATES.some((state) => !stateOk(state)) || !stateOk("blocked")) {
         for (const state of STATES) args.push("--state-label", `${state}=${num}`);
         args.push("--state-label", `blocked=${num}`);
       }

@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getCachedBranch } from "./lib/session-index.ts";
 
 export interface ToolLoadoutState {
 	planModeActive: boolean;
@@ -241,43 +242,8 @@ export function computeHiddenDeclarations(
 		hidden.push("todo");
 	}
 
-	if (!state.reviewRunActive && !state.reviewOutputActive && declared.has("review_run")) {
-		hidden.push("review_run");
-	}
-
-	if (!state.reviewOutputActive && declared.has("review_output")) {
-		hidden.push("review_output");
-	}
-
-	if (!state.subagentResultsActive && !state.reviewRunActive && !state.reviewOutputActive) {
-		for (const name of ["agent_result", "agent_cancel"]) {
-			if (declared.has(name)) hidden.push(name);
-		}
-	}
-
-	if (!state.webSearchUsed && declared.has("get_search_content")) {
-		hidden.push("get_search_content");
-	}
-
-	if (!state.schedulerManagementActive) {
-		for (const name of ["manage_scheduled_task", "list_scheduled_tasks", "cancel_scheduled_task"]) {
-			if (declared.has(name)) hidden.push(name);
-		}
-	}
-
-	if (!state.bgTasksActive) {
-		for (const name of ["bg_list", "bg_output", "bg_stop"]) {
-			if (declared.has(name)) hidden.push(name);
-		}
-	}
-
-	if (!state.obsRecallAvailable && declared.has("obs_recall")) {
-		hidden.push("obs_recall");
-	}
-
-	if (!state.contextRecallAvailable && declared.has("context_recall")) {
-		hidden.push("context_recall");
-	}
+	// Capability-first policy: keep recall, review, subagent, search, scheduler, and background-task
+	// tools stably declared so agents never miss capabilities or churn prompt-prefix caches mid-run.
 
 	return hidden;
 }
@@ -314,7 +280,7 @@ export function createToolLoadoutDietController(pi: ExtensionAPI) {
 		if (!force && syncKey && syncKey === lastSyncKey) {
 			return false;
 		}
-		const entries = sm?.getBranch?.() ?? sm?.getEntries?.() ?? [];
+		const entries = getCachedBranch(sm) as any[];
 		const next = deriveToolLoadoutState(entries, {
 			defaultPlanMode,
 			promptText,
@@ -437,11 +403,6 @@ export function createToolLoadoutDietController(pi: ExtensionAPI) {
 		}
 	});
 
-	pi.on("turn_end", (_event, ctx) => {
-		if (syncLoadoutState(ctx)) {
-			refreshActiveToolLoadout();
-		}
-	});
 
 	pi.on("input", (event, ctx) => {
 		const text = typeof event?.text === "string" ? event.text.trim() : "";

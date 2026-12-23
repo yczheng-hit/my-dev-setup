@@ -168,7 +168,7 @@ async function prepare(repo, agentDir, target, installation) {
     run(runtimeNode, [path.join(repo, 'scripts/check-pi-extensions.mjs'), repo, '--host', host, '--agent-dir', stageAgent, '--settings', path.join(stageAgent, 'settings.json')], { env });
     const tests = ['scripts/test/herdr-prompts.test.mjs', 'scripts/test/scheduler-delivery.test.mjs',
       'scripts/test/ux-composition.test.mjs', 'scripts/test/codex-tool-switch.test.mjs', 'scripts/test/codex-tool-recovery.test.mjs', 'scripts/test/compaction-guidance.test.mjs', 'packages/pi-scheduler/test/prompt-edit.test.cjs', 'packages/pi-scheduler/test/readiness.test.cjs', 'packages/pi-agents-context/test/context.test.mjs',
-      'packages/pi-unread-navigation/test/extension.test.mjs', 'scripts/test/npm-patches.test.mjs', 'scripts/test/cue.test.mjs', 'scripts/test/tool-loadout-diet.test.mjs', 'scripts/test/hot-sync-settings.test.mjs', 'scripts/test/tui-bridge-contract.test.mjs'].map(file => path.join(repo, file));
+      'packages/pi-unread-navigation/test/extension.test.mjs', 'scripts/test/npm-patches.test.mjs', 'scripts/test/cue.test.mjs', 'scripts/test/tool-loadout-diet.test.mjs', 'scripts/test/hot-sync-settings.test.mjs', 'scripts/test/tui-bridge-contract.test.mjs', 'scripts/test/foundation.test.mjs', 'scripts/test/composition-regression.test.mjs'].map(file => path.join(repo, file));
     for (const file of tests) if (!fs.existsSync(file)) throw new Error(`Required candidate regression is missing: ${file}`);
     run(runtimeNode, ['--test', ...tests], { env: { ...env, PI_HOST_DIR: host } });
     return { stage, stageAgent, host };
@@ -284,7 +284,16 @@ export function applyPrepared(options, target, prepared, { command = run, detect
       console.log(`applied\tPi ${target.host.version} installed; backups cleaned after verification.`);
     } else {
       atomic(path.join(backup, 'receipt.json'), json({ installation, target, status: 'applied' }));
-      atomic(path.join(stateRoot(agentDir), 'status.json'), json({ status: 'applied', host: target.host.version, backup, restartRequired: true }));
+      // Auto-rotate old applied backups (keep newest 3; never auto-delete failure snapshots).
+      const sRoot = stateRoot(agentDir);
+      const appliedBackups = fs.readdirSync(sRoot)
+        .filter((name) => name.startsWith('backup-') && !fs.existsSync(path.join(sRoot, name, 'failure.json')))
+        .sort()
+        .reverse();
+      for (const stale of appliedBackups.slice(3)) {
+        fs.rmSync(path.join(sRoot, stale), { recursive: true, force: true });
+      }
+      atomic(path.join(sRoot, 'status.json'), json({ status: 'applied', host: target.host.version, backup, restartRequired: true }));
       console.log(`applied\tPi ${target.host.version} installed; use the new runtime on your next normal Pi start. Backup: ${backup}`);
     }
   } catch (error) {

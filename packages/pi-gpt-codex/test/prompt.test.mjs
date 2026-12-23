@@ -46,10 +46,15 @@ test('partial, anchored and read-only loadouts never advertise an unavailable ed
   assert.equal(options.sections.gpt_tools, TOOLS_PI);
 });
 
-test('only GPT models on Codex or OpenAI Responses routes are matched', () => {
+test('GPT models across Codex, OpenAI Responses, Devin, NVIDIA Inference, and OpenRouter are matched', () => {
   assert.equal(isGptModel(codex), true);
   assert.equal(isGptModel({ provider: 'openai', api: 'openai-responses', id: 'gpt-6.1-sol' }), true);
+  assert.equal(isGptModel({ provider: 'devin', api: 'devin-connect', id: 'gpt-6-3-astra' }), true);
+  assert.equal(isGptModel({ provider: 'nvidia-inference', api: 'openai-responses', id: 'openai/openai/eccn-gpt-6.1-sol' }), true);
+  assert.equal(isGptModel({ provider: 'openrouter', api: 'openai-completions', id: 'openai/gpt-6-luna' }), true);
   assert.equal(isGptModel(claude), false);
+  assert.equal(isGptModel({ provider: 'devin', api: 'devin-connect', id: 'gemini-4-neon' }), false);
+  assert.equal(isGptModel({ provider: 'openrouter', api: 'openai-completions', id: 'deepseek/deepseek-v4.1-flash-1214' }), false);
   assert.equal(isGptModel({ provider: 'local', api: 'openai-completions', id: 'gpt-5.6-sol' }), false);
   assert.equal(isGptModel(undefined), false);
 });

@@ -16,6 +16,7 @@ import {
   type ExtensionContext,
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
+import { getCachedBranch } from "./lib/session-index.ts";
 import {
   truncateToWidth,
   visibleWidth,
@@ -356,6 +357,16 @@ export function shouldRunCueForTurn(input: {
   if (isRoutineAck && input.lastAssistantText.length < input.minReplyChars * 4) {
     return false;
   }
+  // Skip short routine operational completion confirmations (git push/commit/restart/sync).
+  if (
+    input.lastAssistantText.length < input.minReplyChars * 6 &&
+    /^(?:已(?:提交|推送|重启|完成重启|同步|重置|删除|清理)|远端已经包含|本机 Pi 已是最新版本)/.test(
+      input.lastAssistantText.trim(),
+    ) &&
+    !/[?？]|失败|错误|error|warning|⚠/i.test(input.lastAssistantText)
+  ) {
+    return false;
+  }
   return input.lastAssistantText.length >= input.minReplyChars;
 }
 
@@ -641,7 +652,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
       if (force) ctx.ui.notify("cue：未找到可用模型，请检查 /cue model 或凭据。", "warning");
       return;
     }
-    const initialBranch = ctx.sessionManager.getBranch();
+    const initialBranch = getCachedBranch(ctx.sessionManager) as SessionEntry[];
     const summary = summarizeRecentBranch(initialBranch, config.maxRecentMessages);
     const requestText = summary && buildCueUserMessage(summary.transcript, { force, focus });
     if (summary === null || requestText === null) {
@@ -665,6 +676,10 @@ export default function cueExtension(pi: ExtensionAPI): void {
     inFlightAbort?.abort();
     const controller = new AbortController();
     inFlightAbort = controller;
+    const cueTimeout = setTimeout(() => {
+      if (inFlightAbort === controller) controller.abort();
+    }, 25_000);
+    cueTimeout.unref?.();
     // Compare the latest real `type: "message"` entry ID rather than raw getLeafId(), because
     // background extensions (pi-devin, ambient-compact, advisor, btw) append `type: "custom"`
     // metadata entries right after agent_settled, which would otherwise falsely drop valid cues.
@@ -701,7 +716,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
           lastOutcome = `stale (cancelled after ${elapsed}s)`;
           return;
         }
-        if ((!force && !ctx.isIdle()) || lastMessageEntryId(ctx.sessionManager.getBranch()) !== capturedMessageId) {
+        if ((!force && !ctx.isIdle()) || lastMessageEntryId(getCachedBranch(ctx.sessionManager) as SessionEntry[]) !== capturedMessageId) {
           lastOutcome = `stale (conversation advanced after ${elapsed}s)`;
           return;
         }
@@ -736,6 +751,7 @@ export default function cueExtension(pi: ExtensionAPI): void {
         const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
         lastOutcome = `error (${elapsed}s)`;
       } finally {
+        clearTimeout(cueTimeout);
         if (inFlightAbort === controller) {
           inFlightAbort = undefined;
           running = false;

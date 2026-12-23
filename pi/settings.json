@@ -76,5 +76,19 @@
   },
   "warnings": {
     "anthropicExtraUsage": true
+  },
+  "subagents": {
+    "agentOverrides": {
+      "worker": {
+        "tools": "inherit",
+        "inheritProjectContext": true
+      },
+      "scout": {
+        "inheritProjectContext": true
+      },
+      "reviewer": {
+        "inheritProjectContext": true
+      }
+    }
   }
 }

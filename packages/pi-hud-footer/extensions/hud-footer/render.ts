@@ -82,8 +82,31 @@ function sessionElapsed(stats: HudStats, language: HudLanguage): string {
 	return stats.startedAt ? fmtDuration(Date.now() - stats.startedAt, language) : fmtDuration(0, language);
 }
 
+const contextUsageCache = new WeakMap<
+	object,
+	{ key: string; usage: ReturnType<ExtensionContext["getContextUsage"]> }
+>();
+
+function cachedContextUsage(ctx: ExtensionContext): ReturnType<ExtensionContext["getContextUsage"]> {
+	const sm = ctx.sessionManager as ExtensionContext["sessionManager"] & {
+		getLeafId?: () => string | null | undefined;
+		getSessionId?: () => string | undefined;
+		getEntryCount?: () => number;
+	};
+	if (sm && typeof sm.getLeafId === "function") {
+		const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+		const key = `${sm.getSessionId?.() ?? ""}|${sm.getLeafId() ?? ""}|${sm.getEntryCount?.() ?? ""}|${modelKey}`;
+		const hit = contextUsageCache.get(sm);
+		if (hit && hit.key === key) return hit.usage;
+		const usage = ctx.getContextUsage();
+		contextUsageCache.set(sm, { key, usage });
+		return usage;
+	}
+	return ctx.getContextUsage();
+}
+
 function contextMetrics(ctx: ExtensionContext) {
-	const usage = ctx.getContextUsage();
+	const usage = cachedContextUsage(ctx);
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	// pi reports null tokens right after compaction, until the next response arrives.
 	const tokens = usage ? usage.tokens : 0;

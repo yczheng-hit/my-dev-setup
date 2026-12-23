@@ -30,12 +30,20 @@ export const DROPPED_DEFAULT_GUIDELINES = new Set([
   "Show file paths clearly when working with files",
 ]);
 
-/** GPT on the ChatGPT/Codex subscription route, or any OpenAI Responses GPT model. */
+/**
+ * GPT/Codex model on Codex subscription, OpenAI Responses, Devin, NVIDIA Inference, or OpenRouter.
+ * Excludes generic local OpenAI-compatible servers (`provider === "local"`) whose model IDs may
+ * not be true OpenAI GPT checkpoints.
+ */
 export function isGptModel(model: ModelLike | undefined): boolean {
   if (!model) return false;
+  const provider = (model.provider ?? "").toLowerCase();
+  const api = (model.api ?? "").toLowerCase();
   const id = (model.id ?? "").toLowerCase();
-  if (model.provider === "openai-codex" || model.api === "openai-codex-responses") return true;
-  return (model.api === "openai-responses" || model.api === "azure-openai-responses") && /^(gpt-|codex)/.test(id);
+  if (provider === "openai-codex" || api === "openai-codex-responses") return true;
+  if (provider === "local") return false;
+  const leaf = (id.split("/").pop() ?? id).replace(/^eccn-/, "");
+  return /^(gpt-|codex)/.test(leaf) || /(?:^|\/)(?:eccn-)?(?:gpt-|codex)/.test(id);
 }
 
 /**

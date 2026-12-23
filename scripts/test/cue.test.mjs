@@ -554,3 +554,28 @@ test("Cue standalone fallback matches the managed prompts, and Basic Memory is n
   assert.equal(loadCueSystemPrompt(empty, empty), loadCueSystemPrompt(empty, path.join(repo, "pi")));
   assert.match(buildCueUserMessage("Basic Memory 的记忆配置"), /Basic Memory/);
 });
+
+
+test("shouldRunCueForTurn skips routine push/restart completion confirmations", async () => {
+  const { shouldRunCueForTurn } = await loadCue();
+  assert.equal(
+    shouldRunCueForTurn({
+      lastUserText: "推送吧",
+      lastAssistantText: "已提交并推送到远程，本地与 origin/main 已同步。",
+      hadToolCallsInLastTurn: false,
+      lastStopReason: "stop",
+      minReplyChars: 40,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRunCueForTurn({
+      lastUserText: "你把所有本地终端重启吧",
+      lastAssistantText: "已重启全部 8 个本地 Pi 终端（均为 1.11.0），当前终端已安排后台自重启。",
+      hadToolCallsInLastTurn: false,
+      lastStopReason: "stop",
+      minReplyChars: 40,
+    }),
+    false,
+  );
+});

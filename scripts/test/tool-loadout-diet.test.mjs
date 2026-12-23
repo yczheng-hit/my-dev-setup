@@ -64,6 +64,7 @@ test('computeHiddenDeclarations hides mode-inactive, follow-up, and redundant to
     contextRecallAvailable: false,
   });
 
+  // Capability-first: only mode-inactive and redundant tools are hidden; recall/review/bg/scheduler stay declared.
   assert.deepEqual(hidden, [
     'ExitPlanMode',
     'goal_complete',
@@ -74,19 +75,6 @@ test('computeHiddenDeclarations hides mode-inactive, follow-up, and redundant to
     'context_timeline',
     'question',
     'todo',
-    'review_run',
-    'review_output',
-    'agent_result',
-    'agent_cancel',
-    'get_search_content',
-    'manage_scheduled_task',
-    'list_scheduled_tasks',
-    'cancel_scheduled_task',
-    'bg_list',
-    'bg_output',
-    'bg_stop',
-    'obs_recall',
-    'context_recall',
   ]);
 });
 
@@ -267,10 +255,9 @@ test('controller wires prepareLoadout and refreshes hidden declarations on mode 
   });
   assert.equal(initialChanges.hiddenDeclarations.includes('ExitPlanMode'), true);
   assert.equal(initialChanges.hiddenDeclarations.includes('goal_complete'), true);
-  assert.equal(initialChanges.hiddenDeclarations.includes('review_output'), true);
-  assert.equal(initialChanges.hiddenDeclarations.includes('get_search_content'), true);
-  assert.equal(initialChanges.hiddenDeclarations.includes('manage_scheduled_task'), true);
-  assert.equal(initialChanges.hiddenDeclarations.includes('bg_output'), true);
+  assert.equal(initialChanges.hiddenDeclarations.includes('review_output'), false);
+  assert.equal(initialChanges.hiddenDeclarations.includes('context_recall'), false);
+  assert.equal(initialChanges.hiddenDeclarations.includes('bg_output'), false);
 
   // Trigger web_search and bash background task
   handlers.get('tool_execution_start')({ toolName: 'web_search', args: {} });
