@@ -24,7 +24,17 @@
     "nvidia-inference/gcp/google/eccn-gemini-4-neon",
     "nvidia-inference/nvidia/moonshotai/eccn-kimi-k3.1-pro",
     "nvidia-inference/nvidia/minimaxai/eccn-minimax-m3",
-    "nvidia-inference/xai/xai/eccn-grok-4.7"
+    "nvidia-inference/xai/xai/eccn-grok-4.7",
+    "devin/gemini-4-argon",
+    "devin/gemini-4-carbon",
+    "devin/gemini-4-hydrogen",
+    "devin/gemini-4-neon",
+    "devin/gpt-6-3-astra",
+    "devin/gpt-6-2-astra",
+    "devin/gpt-6-2-sol",
+    "devin/gpt-6-1-sol",
+    "devin/gpt-6-1-terra",
+    "devin/gpt-6-luna"
   ],
   "packages": [
     "repo:packages/pi-agents-context",

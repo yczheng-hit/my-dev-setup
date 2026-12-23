@@ -400,6 +400,11 @@ test("cue auto-disables when default model is missing, fires on agent_settled, a
     handlers.get("agent_settled")({ aborted: false }, hotCtx);
     await new Promise((r) => setImmediate(r));
     assert.equal(calls.length, callsWhileOff, "external config change must not override session-local /cue off");
+    // Pi dispatches session_start on resume, not a separate session_switch event.
+    handlers.get("session_start")({ reason: "resume" }, hotCtx);
+    handlers.get("agent_settled")({ aborted: false }, hotCtx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, callsWhileOff + 1, "resume restores the configured Cue state");
 
     handlers.get("session_shutdown")({}, hotCtx);
   } finally {
@@ -410,22 +415,142 @@ test("cue auto-disables when default model is missing, fires on agent_settled, a
 });
 
 
-test("summarizeRecentBranch marks truncations explicitly and preserves final reply + edit diffs", async () => {
-  const { summarizeRecentBranch } = await loadCue();
-  const longDiff = "diff-line\n".repeat(120); // 1200 chars (< 1500)
-  const longRead = Array.from({ length: 30 }, (_, i) => `read-line-${i}`).join("\n");
-  const finalReply = "总结要点：".repeat(500); // 2500 chars (< 4000)
-
+test("summarizeRecentBranch allows only conversation text and fixed tool states before clipping", async () => {
+  const { summarizeRecentBranch, buildCueUserMessage } = await loadCue();
+  const finalReply = "总结要点：".repeat(500);
   const branch = [
-    { type: "message", id: "u1", message: { role: "user", content: "检查并修改", timestamp: 1 } },
-    { type: "message", id: "a1", message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }, { type: "toolCall", id: "c2", name: "replace", arguments: { remove_from: "a", remove_to: "b" } }], stopReason: "toolUse", timestamp: 2 } },
-    { type: "message", id: "r1", message: { role: "toolResult", toolCallId: "c1", toolName: "read", content: [{ type: "text", text: longRead }], isError: false, timestamp: 3 } },
-    { type: "message", id: "r2", message: { role: "toolResult", toolCallId: "c2", toolName: "replace", content: [{ type: "text", text: longDiff }], isError: false, timestamp: 4 } },
-    { type: "message", id: "a2", message: { role: "assistant", content: [{ type: "text", text: finalReply }], stopReason: "stop", timestamp: 5 } },
+    { type: "compaction", summary: "PRIVATE_SUMMARY" },
+    { type: "message", message: { role: "custom", content: "PRIVATE_CUSTOM" } },
+    { type: "message", message: { role: "bashExecution", command: "PRIVATE_COMMAND", output: "PRIVATE_OUTPUT" } },
+    { type: "message", message: { role: "user", content: `检查 /Users/PRIVATE_USER/src 联系 a@example.org ${"内容".repeat(800)}` } },
+    { type: "message", message: { role: "assistant", content: [
+      { type: "thinking", thinking: "PRIVATE_THOUGHT" },
+      { type: "toolCall", id: "PRIVATE_ID", name: "PRIVATE_NAME", arguments: { path: "PRIVATE_PATH", token: "PRIVATE_TOKEN" } },
+    ] } },
+    { type: "message", message: { role: "toolResult", toolName: "replace", content: [{ type: "text", text: "diff --git PRIVATE_DIFF" }], isError: false } },
+    { type: "message", message: { role: "toolResult", toolName: "PRIVATE_TOOL", content: "PRIVATE_ERROR", details: "PRIVATE_DETAILS", isError: true } },
+    { type: "message", message: { role: "assistant", content: [{ type: "text", text: finalReply }], stopReason: "stop" } },
   ];
-
   const summary = summarizeRecentBranch(branch, 16);
-  assert.ok(summary.transcript.includes("[…truncated, 30 lines /"), "long read explicitly marked truncated");
-  assert.ok(summary.transcript.includes(longDiff.trim()), "edit diff preserved up to 1500 chars without truncation");
-  assert.ok(summary.transcript.includes(finalReply), "final assistant reply preserved up to 4000 chars");
+  assert.doesNotMatch(JSON.stringify(summary), /PRIVATE_|example\.org/);
+  assert.match(summary.transcript, /检查 ~\/src 联系 \[email\].*truncated/);
+  assert.match(summary.transcript, /\[TOOL CALL\]\s+\[TOOL OK\]\s+\[TOOL ERROR\]/);
+  assert.ok(summary.transcript.includes(finalReply));
+  assert.equal(summary.hadToolCallsInLastTurn, true);
+  const manual = buildCueUserMessage(summary.transcript, { force: true, focus: "检查 13812345678 和 https://example.org/private" });
+  assert.match(manual, /检查 \[number\] 和 \[URL\]/);
+  for (const unsafe of [
+    "-----BEGIN OPENSSH PRIVATE KEY-----", "Authorization: Bearer SENTINEL", "Cookie: id=SENTINEL",
+    ' {"api_key":"SENTINEL"}', "密码：SENTINEL", "DATABASE_URL=postgres://user:SENTINEL@host/db",
+    "ghp_SENTINEL123456", "sk-proj-SENTINEL123456", "diff --git SENTINEL", "```diff\n+SENTINEL",
+  ]) {
+    assert.equal(buildCueUserMessage("safe", { force: true, focus: unsafe }), null);
+    assert.equal(buildCueUserMessage(unsafe), null);
+    const content = `${"字".repeat(1497)}\n${unsafe}`;
+    assert.equal(summarizeRecentBranch([{ type: "message", message: { role: "user", content } }], 16), null);
+  }
+});
+
+test("agent_settled and /cue now send only sanitized summaries and skip risky requests without echo", async (t) => {
+  const { default: cueExtension } = await loadCue();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cue-privacy-test-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
+  const handlers = new Map();
+  const calls = [], notices = [], entries = [];
+  let command;
+  cueExtension({
+    on: (name, handler) => handlers.set(name, handler),
+    registerCommand: (_name, def) => { command = def.handler; },
+    appendEntry: (_name, data) => entries.push(data),
+  });
+  const user = { role: "user", content: "请检查 foo@example.org 的部署进度" };
+  const assistant = { role: "assistant", content: [{ type: "text", text: "已检查 192.168.10.21" }], stopReason: "stop" };
+  const branch = [
+    user,
+    { role: "assistant", content: [{ type: "toolCall", name: "PRIVATE_NAME", arguments: { value: "PRIVATE_ARG" } }] },
+    { role: "toolResult", toolName: "edit", content: "diff --git PRIVATE_DIFF", isError: false },
+    { role: "toolResult", toolName: "read", content: "PRIVATE_OUTPUT", isError: true },
+    assistant,
+  ].map((message, index) => ({ type: "message", id: String(index), message }));
+  const ctx = {
+    cwd: root, hasUI: true, isIdle: () => true, hasPendingMessages: () => false,
+    modelRegistry: {
+      getAvailable: () => [{ provider: "test", id: "cue" }],
+      streamSimple: (model, context, options) => {
+        calls.push({ model, context, options });
+        return { result: async () => ({ stopReason: "stop", content: "SILENT" }) };
+      },
+    },
+    sessionManager: { getBranch: () => branch },
+    ui: { notify: (text) => notices.push(text), setWidget() {} },
+  };
+  t.after(() => {
+    handlers.get("session_shutdown")({}, ctx);
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const project = path.join(root, ".pi/cue/config.json");
+  fs.mkdirSync(path.dirname(project), { recursive: true });
+  fs.writeFileSync(project, JSON.stringify({ model: "test/cue:low" }));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const auto = async () => { handlers.get("agent_settled")({}, ctx); await settle(); };
+  const manual = async (args) => { await command(args, ctx); await settle(); };
+  handlers.get("session_start")({}, ctx);
+  await auto();
+  assert.equal(entries.length, 0);
+  await manual("now 重点检查 13912345678");
+  assert.equal(calls.length, 2);
+  for (const { model, context, options } of calls) {
+    assert.equal(model.provider, "test");
+    assert.equal(options.reasoning, "low");
+    assert.doesNotMatch(JSON.stringify(context), /PRIVATE_|example\.org|192\.168|13912345678/);
+    const text = context.messages[0].content[0].text;
+    assert.match(text, /请检查 \[email\] 的部署进度/);
+    assert.match(text, /已检查 \[IP\]/);
+    assert.match(text, /\[TOOL ERROR\]/);
+  }
+  assert.match(calls[1].context.messages[0].content[0].text, /重点检查 \[number\]/);
+  assert.equal(entries.length, 1);
+  notices.length = 0;
+  user.content = "Authorization: Bearer PRIVATE_USER";
+  await auto();
+  assert.equal(notices.length, 0);
+  await manual("now");
+  user.content = "请检查部署";
+  assistant.content[0].text = "-----BEGIN PRIVATE KEY-----\nPRIVATE_ANSWER";
+  await auto();
+  await manual("now");
+  assistant.content[0].text = "已完成";
+  await manual("now API_KEY=PRIVATE_FOCUS");
+  assert.equal(calls.length, 2);
+  assert.equal(entries.length, 1);
+  assert.equal(notices.length, 3);
+  for (const notice of notices) assert.match(notice, /敏感.*未发送/);
+  await manual("status");
+  assert.doesNotMatch(JSON.stringify([notices, entries]), /PRIVATE_/);
+  await manual("off");
+  await manual("now");
+  await auto();
+  assert.equal(calls.length, 3, "one-shot request does not re-enable automatic cues");
+  fs.writeFileSync(project, JSON.stringify({ model: "test/cue:low", enabled: false }));
+  handlers.get("session_start")({}, ctx);
+  await auto();
+  await manual("now");
+  assert.equal(calls.length, 3);
+  assert.match(notices.at(-1), /项目已禁用/);
+  await manual("on");
+  await manual("status");
+  assert.match(notices.at(-1), /OFF/);
+  fs.writeFileSync(project, "{");
+  await manual("now");
+  assert.equal(calls.length, 3, "an unreadable project override must not fall back to another provider");
+});
+
+test("Cue standalone fallback matches the managed prompts, and Basic Memory is not treated as a credential", async () => {
+  const { loadCueSystemPrompt, buildCueUserMessage } = await loadCue();
+  const empty = path.join(repo, "scripts/test/no-cue-config");
+  assert.equal(loadCueSystemPrompt(empty, empty), loadCueSystemPrompt(empty, path.join(repo, "pi")));
+  assert.match(buildCueUserMessage("Basic Memory 的记忆配置"), /Basic Memory/);
 });

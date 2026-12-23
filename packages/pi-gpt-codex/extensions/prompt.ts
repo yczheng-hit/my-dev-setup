@@ -11,6 +11,7 @@ export interface ModelLike {
 export interface PromptOptions {
   customPrompt?: string;
   selectedTools: string[];
+  hiddenTools?: readonly string[];
   promptGuidelines: string[];
   sections: Record<string, string>;
 }
@@ -43,22 +44,9 @@ export function isGptModel(model: ModelLike | undefined): boolean {
  * default rules. Project context, skills, cwd, and other extensions' sections stay.
  */
 export function applyGptPrompt(options: PromptOptions): void {
-  const hasExecCommand = options.selectedTools.includes("exec_command");
-  const hasApplyPatch = options.selectedTools.includes("apply_patch");
+  const active = new Set(options.selectedTools.filter(name => !options.hiddenTools?.includes(name)));
   options.customPrompt = GPT_PROMPT;
-  if (hasExecCommand && hasApplyPatch) {
-    options.sections.gpt_tools = TOOLS_CODEX;
-  } else if (hasApplyPatch && !hasExecCommand) {
-    options.sections.gpt_tools = TOOLS_CODEX
-      .replace(
-        /- `exec_command` runs shell commands[^\n]*/,
-        "- `bash` runs shell commands.",
-      )
-      .replace(/through `exec_command`/g, "through `bash`")
-      .replace(/with `exec_command` \([^)]*\) or the `read` tool when it is available/, "with the `read` tool");
-  } else {
-    options.sections.gpt_tools = TOOLS_PI;
-  }
+  options.sections.gpt_tools = active.has("apply_patch") ? TOOLS_CODEX : TOOLS_PI;
   options.promptGuidelines = options.promptGuidelines.filter((rule) => !DROPPED_DEFAULT_GUIDELINES.has(rule));
 }
 

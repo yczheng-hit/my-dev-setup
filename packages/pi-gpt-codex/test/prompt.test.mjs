@@ -33,6 +33,19 @@ function loadExtension() {
   return handlers;
 }
 
+test('partial, anchored and read-only loadouts never advertise an unavailable editor or shell', () => {
+  for (const tools of [['read'], ['read', 'replace', 'insert'], ['read', 'exec_command'], ['bash', 'apply_patch']]) {
+    const options = baseOptions(tools);
+    applyGptPrompt(options);
+    assert.doesNotMatch(options.sections.gpt_tools, /`(?:edit|exec_command|write_stdin)`/);
+    assert.equal(options.sections.gpt_tools.includes('`apply_patch`'), tools.includes('apply_patch'));
+  }
+  const options = baseOptions(['read', 'apply_patch']);
+  options.hiddenTools = ['apply_patch'];
+  applyGptPrompt(options);
+  assert.equal(options.sections.gpt_tools, TOOLS_PI);
+});
+
 test('only GPT models on Codex or OpenAI Responses routes are matched', () => {
   assert.equal(isGptModel(codex), true);
   assert.equal(isGptModel({ provider: 'openai', api: 'openai-responses', id: 'gpt-6.1-sol' }), true);
