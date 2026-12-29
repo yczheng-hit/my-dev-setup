@@ -71,75 +71,47 @@ export default function (pi) {
     return DEFAULT_LABEL;
   }
 
-  // Display-only working stage label in Herdr sidebar (`working=<n> <stage>`).
-  // Uses its own metadata source (`user:pi-working-stage`) and NEVER touches `agent_status`.
-  let cachedPaneNum = "";
-  let lastStageSpec = "";
+  // Plan B (quiet sidebar): keep normal working/idle states as clean aligned numbers (`<n>`).
+  // Only add a display-only `done=<n> failed` label when a turn ends in error; cleared on next turn.
+  let lastErrorLabel;
   let stageSeq = 0;
 
-  function fetchPaneNum(cb) {
-    if (cachedPaneNum) { cb(cachedPaneNum); return; }
-    try {
-      execFile(herdrBin, ["pane", "get", paneId], { timeout: 2000 }, (error, stdout) => {
-        if (stopped) return;
-        try {
-          if (!error) {
-            cachedPaneNum = String(JSON.parse(stdout).result?.pane?.state_labels?.idle ?? "").match(/^\d+(?= |$)/)?.[0] ?? "";
-          }
-        } catch {}
-        cb(cachedPaneNum);
-      });
-    } catch { cb(""); }
-  }
-
-  function reportStageLabel(stateName, label) {
-    const spec = label ? `${stateName}:${label}` : "";
-    if (spec === lastStageSpec) return;
-    lastStageSpec = spec;
+  function reportErrorLabel(failed) {
+    if (lastErrorLabel === failed) return;
+    lastErrorLabel = failed;
     const seq = ++stageSeq;
     const send = (args) => {
       try {
         execFile(herdrBin, ["pane", "report-metadata", paneId, "--source", "user:pi-working-stage", ...args], { timeout: 2000 }, () => {});
       } catch {}
     };
-    if (!label) {
+    if (!failed) {
       send(["--clear-state-labels"]);
       return;
     }
-    fetchPaneNum((num) => {
-      if (stopped || seq !== stageSeq) return;
-      send(["--state-label", `${stateName}=${num ? `${num} ` : ""}${label}`]);
-    });
+    try {
+      execFile(herdrBin, ["pane", "get", paneId], { timeout: 2000 }, (error, stdout) => {
+        if (stopped || seq !== stageSeq) return;
+        let num = "";
+        try {
+          if (!error) num = String(JSON.parse(stdout).result?.pane?.state_labels?.idle ?? "").match(/^\d+(?= |$)/)?.[0] ?? "";
+        } catch {}
+        send(["--state-label", `done=${num ? `${num} ` : ""}failed`]);
+      });
+    } catch {}
   }
 
-  function currentWorkingStage() {
-    if (runningTools.size === 0) return "wait";
-    const names = [...runningTools.values()];
-    if (names.length === 1) return names[0].slice(0, 14);
-    if (names.includes("subagent")) return `${names.length} agents`;
-    return `${names.length} tools`;
-  }
-
-  let agentRunning = false;
   let lastStopReason;
 
   pi.on("session_start", () => {
-    cachedPaneNum = "";
-    fetchPaneNum(() => {});
+    lastStopReason = undefined;
+    reportErrorLabel(false);
   });
 
   pi.on("agent_start", () => {
     if (stopped) return;
-    agentRunning = true;
     lastStopReason = undefined;
-    reportStageLabel("working", "wait");
-  });
-
-  pi.on("message_update", (event) => {
-    if (stopped || !agentRunning || runningTools.size > 0) return;
-    if (event?.message?.role === "assistant") {
-      reportStageLabel("working", "gen");
-    }
+    reportErrorLabel(false);
   });
 
   pi.on("message_end", (event) => {
@@ -148,26 +120,12 @@ export default function (pi) {
     }
   });
 
-  pi.on("session_before_compact", () => {
-    if (!stopped && agentRunning) reportStageLabel("working", "compact");
-  });
-
-  pi.on("tool_execution_start", (e) => {
-    runningTools.set(e.toolCallId, e.toolName);
-    if (!stopped && agentRunning) reportStageLabel("working", currentWorkingStage());
-  });
-  pi.on("tool_execution_end", (e) => {
-    runningTools.delete(e.toolCallId);
-    if (!stopped && agentRunning) reportStageLabel("working", currentWorkingStage());
-  });
+  pi.on("tool_execution_start", (e) => runningTools.set(e.toolCallId, e.toolName));
+  pi.on("tool_execution_end", (e) => runningTools.delete(e.toolCallId));
 
   pi.on("agent_end", () => {
-    agentRunning = false;
     runningTools.clear();
-    if (!stopped) {
-      if (lastStopReason === "error") reportStageLabel("done", "!err");
-      else reportStageLabel(null, null);
-    }
+    if (!stopped) reportErrorLabel(lastStopReason === "error");
   });
 
   function publish() {
@@ -210,6 +168,6 @@ export default function (pi) {
     active = false;
     activeLabel = undefined;
     reportMetadata(null); // increments reportSeq and clears only our metadata source
-    reportStageLabel(null, null);
+    reportErrorLabel(false);
   });
 }
